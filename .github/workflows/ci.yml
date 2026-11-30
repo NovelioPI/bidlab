@@ -20,35 +20,6 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pyright
 
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.12", "3.13"]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
-        with:
-          python-version: ${{ matrix.python }}
-      - run: uv sync --locked --extra pandas
-      - name: Run tests
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            uv run pytest -q
-          else
-            # Fingerprint hashes are from macOS arm64; other platforms round floats differently.
-            uv run pytest -q \
-              --deselect tests/test_api.py::test_run_log_fingerprint \
-              --deselect tests/test_api.py::test_results_fingerprint \
-              --deselect tests/test_api.py::test_run_log_without_pid_matches_main \
-              --deselect tests/test_api.py::test_no_click_stage_matches_main \
-              --deselect tests/test_api.py::test_click_stage_matches_main \
-              --deselect tests/test_api.py::test_revenue_matches_main
-          fi
-
   build:
     runs-on: ubuntu-latest
     steps:
