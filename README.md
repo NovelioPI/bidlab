@@ -33,11 +33,11 @@ print((log.winner == 0).sum(), "wins for the truthful campaign")
 
 ## How one step works
 
-A run is `episodes` days of `steps` auctions each. Before the first step, the market draws every step's market price, floor, click rate `ctr` and conversion rate `cvr`. Each is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`.
+A run is `episodes` days of `steps` auctions each. Before the first step, the market draws every step's market price, floor, click rate `ctr`, conversion rate `cvr` and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`.
 
 Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its value that day. Bidders keep what they learned from one day to the next.
 
-1. Each bidder's `bid` gets a `Request`: `steps_left` in the day, the floor, its campaign's value and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them.
+1. Each bidder's `bid` gets a `Request`: `steps_left` in the day, the floor, the request's `features`, its campaign's value and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them.
 2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor, or above its budget left, counts as 0.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
 4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
@@ -56,6 +56,24 @@ Each day, every campaign's budget left resets. A campaign with `budget=None` get
 | `math.inf` | No budget |
 
 The budget caps bids: a bid above the budget left counts as no bid.
+
+## Features
+
+`bl.Features` gives each request one value of each category feature, drawn by its shares. Every bidder sees them in `request.features`. A `bl.Lift` makes a market setting depend on them: each listed value multiplies the base, and the multipliers of different features stack.
+
+```python
+market = bl.Market(
+    market_price=bl.Lift(0.5, zone={"video": 2.0}),
+    ctr=bl.Lift(0.02, device={"mobile": 1.5}, zone={"video": 1.2}),
+    features=bl.Features(
+        device={"mobile": 0.7, "desktop": 0.3},
+        zone={"news": 0.5, "games": 0.3, "video": 0.2},
+    ),
+)
+log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", steps=100)
+```
+
+Here a mobile video request has a CTR of 0.02 × 1.5 × 1.2 = 0.036. `log.features["zone"]` holds each step's zone as a code, `log.features.decode("zone")` gives the zone names, and `log.features.info()` prints which code is which value.
 
 ## Write a bidder
 
@@ -81,5 +99,6 @@ Each script runs on its own, prints its results, and ends with the answer to its
 |---|---|
 | [getting_started/basic.py](https://github.com/NovelioPI/bidlab/blob/main/examples/getting_started/basic.py) | Does shading to 80% of the value earn more surplus than truthful bidding? |
 | [events/click_value.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/click_value.py) | In a second-price auction, does bidding value × pCTR keep more surplus than bidding value × the average pCTR? |
+| [features/zone_shade.py](https://github.com/NovelioPI/bidlab/blob/main/examples/features/zone_shade.py) | In a first-price auction, does a shade per zone keep more surplus than one shade for every zone? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |

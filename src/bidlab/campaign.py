@@ -1,7 +1,9 @@
 """`Campaign`: a bidder with the value of an impression and a budget."""
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from bidlab.bidders import Bidder, Oracle, Request
 from bidlab.checks import is_nonnegative
@@ -125,7 +127,14 @@ class Campaign:
             cost = float(draws.cost(self.value)[episode])
             self.budget_left = self.budget_fraction * cost
 
-    def bid(self, floor: float, oracle: Oracle, *, steps_left: int = 1) -> float:
+    def bid(
+        self,
+        floor: float,
+        oracle: Oracle,
+        *,
+        steps_left: int = 1,
+        features: Mapping[str, str] = MappingProxyType({}),
+    ) -> float:
         """Return the campaign's bid for one auction.
 
         Parameters
@@ -136,6 +145,8 @@ class Campaign:
             The impression's true event rates and market price.
         steps_left : int, optional
             Auctions left in the episode, this one included.
+        features : Mapping[str, str], optional
+            The request's value of each market feature.
 
         Returns
         -------
@@ -168,6 +179,7 @@ class Campaign:
             steps_left=steps_left,
             budget_left=self.budget_left,
             oracle=oracle,
+            features=features,
         )
         bid = self.bidder.bid(request)
         if not is_nonnegative(bid):

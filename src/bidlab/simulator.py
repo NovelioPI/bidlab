@@ -9,6 +9,7 @@ import numpy.typing as npt
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
 from bidlab.bidders import Oracle, Result
 from bidlab.campaign import Campaign
+from bidlab.features import FeatureCodes
 from bidlab.market import Market
 from bidlab.seeding import get_seed
 
@@ -46,6 +47,11 @@ class RunLog:
         winner.
     converted : numpy.ndarray
         Whether that click converted.
+    features : FeatureCodes
+        Each feature's value per step, as a code: ``features["zone"]``.
+        ``features.decode("zone")`` gives the value names, and
+        ``features.info()`` prints which code is which value. Empty without
+        features.
 
     Examples
     --------
@@ -68,6 +74,7 @@ class RunLog:
     cvr: npt.NDArray[np.float64]
     clicked: npt.NDArray[np.bool_]
     converted: npt.NDArray[np.bool_]
+    features: FeatureCodes
 
     def __post_init__(self) -> None:
         for array in (
@@ -81,6 +88,7 @@ class RunLog:
             self.cvr,
             self.clicked,
             self.converted,
+            *self.features.values(),
         ):
             array.flags.writeable = False
 
@@ -112,7 +120,7 @@ def run(
     Parameters
     ----------
     market : Market
-        Draws each auction's market price and floor.
+        Draws each auction's market price, floor, event rates and features.
     campaigns : sequence of Campaign
         The campaigns; their order sets their index in the log.
     auction : {"first", "second"}
@@ -190,9 +198,10 @@ def run(
             market_price = float(draws.market_price[episode, step])
             ctr, cvr = draws.ctr[episode, step], draws.cvr[episode, step]
             oracle = Oracle(float(ctr), float(cvr), market_price)
+            features = draws.features.at(episode, step)
             for index, campaign in enumerate(campaigns):
                 bids[episode, step, index] = campaign.bid(
-                    floor, oracle, steps_left=steps - step
+                    floor, oracle, steps_left=steps - step, features=features
                 )
 
             won_by, paid = pick_winner(
@@ -234,4 +243,5 @@ def run(
         draws.cvr,
         has_winner & would_click,
         has_winner & would_convert,
+        draws.features,
     )

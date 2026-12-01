@@ -9,7 +9,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 ### Breaking
 
 - bidlab is rewritten from a small core. `run(market, campaigns, auction, steps, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
-- `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Features, segments, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed.
+- `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they read the value from `request.value`.
 - `Campaign(bidder, value, budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed.
 - Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
@@ -34,6 +34,12 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `run(..., episodes=1)` runs `episodes` days of `steps` auctions. Each day, every campaign's budget left resets, and a `budget=None` budget is sized from that day's draws. Bidders keep their state between days.
 - `Request` shows `steps_left`, the auctions left in the day with this one included. `Request` has no `step`; `steps_left` resets when a new day starts.
 - `RunLog` arrays have shape `(episodes, steps)`, `bids` has `(episodes, steps, campaigns)` and `budget` has `(episodes, campaigns)`, even with one episode. `Market.draw(rng, steps, episodes=1)` returns arrays of shape `(episodes, steps)`, and `MarketDraws.cost` returns one cost per episode. With `episodes=1`, every draw is the same as before.
+
+### Features
+
+- `Market(features=bl.Features(device={"mobile": 0.7, "desktop": 0.3}, zone=3))` gives each request one value of each category feature, drawn by its shares from its own stream. A market without features draws as before.
+- `bl.Lift(base, **multipliers)` makes a market setting depend on the features: `ctr=bl.Lift(0.02, device={"mobile": 1.5})`. Each listed value multiplies the base, and the multipliers of different features stack.
+- `Request.features` shows every bidder the request's values, such as `{"device": "mobile"}`. `RunLog.features` records each step's value as a code: `log.features["zone"]` is an array of codes, `log.features.decode("zone")` gives the value names, `log.features.at(episode, step)` gives one step's values, and `log.features.info()` prints which code is which value.
 
 ### Runs
 

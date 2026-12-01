@@ -2,7 +2,9 @@
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import override
 
 
@@ -56,14 +58,19 @@ class Request:
     oracle : Oracle, optional
         The impression's true event rates and market price. The default has
         no events and no market price.
+    features : Mapping[str, str], optional
+        The request's value of each market feature, such as
+        ``{"device": "mobile"}``; empty without features.
 
     Examples
     --------
     >>> import bidlab as bl
     >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1, market_price=0.4)
-    >>> request = bl.Request(floor=0.1, value=1.0, oracle=oracle)
-    >>> request.oracle.ctr, request.budget_left, request.steps_left
-    (0.05, inf, 1)
+    >>> request = bl.Request(
+    ...     floor=0.1, value=1.0, oracle=oracle, features={"device": "mobile"}
+    ... )
+    >>> request.oracle.ctr, request.budget_left, request.features["device"]
+    (0.05, inf, 'mobile')
     """
 
     floor: float
@@ -71,6 +78,7 @@ class Request:
     steps_left: int = 1
     budget_left: float = math.inf
     oracle: Oracle = Oracle(ctr=0.0, cvr=0.0, market_price=0.0)
+    features: Mapping[str, str] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
