@@ -5,7 +5,7 @@ Build a `Market`, a list of bidders and an auction, then call `run`.
 
 from bidlab import patterns
 from bidlab.auctions import NO_WINNER, Auction
-from bidlab.bidders import Bidder, Request, Result, Shade, Truthful
+from bidlab.bidders import Bidder, Oracle, Request, Result, Shade, Truthful
 from bidlab.market import Market, MarketDraws
 from bidlab.seeding import set_seed
 from bidlab.simulator import RunLog, run
@@ -16,6 +16,7 @@ __all__ = [
     "Bidder",
     "Market",
     "MarketDraws",
+    "Oracle",
     "Request",
     "Result",
     "RunLog",

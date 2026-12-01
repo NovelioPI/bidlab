@@ -30,12 +30,13 @@ print((log.winner == 0).sum(), "wins for the truthful bidder")
 
 ## How one step works
 
-1. The market draws the step's market price and floor. Each is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Uniform`.
-2. Each bidder's `bid` gets a `Request`: the step and the market's floor.
+1. The market draws the step's market price, floor, click rate `ctr` and conversion rate `cvr`. Each is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`.
+2. Each bidder's `bid` gets a `Request`: the step, the market's floor, and `oracle`, the true `ctr` and `cvr`. A real bidder only estimates them; add your model's error in the bidder.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
-4. Each bidder's `update` gets its own `Result`: its bid, whether it won, and the price it paid. A loser never sees the winning price.
+4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
+5. Each bidder's `update` gets its own `Result`: its bid, whether it won, the price it paid, and whether it got a click and a conversion. A loser never sees the winning price.
 
-`run` works on a deep copy of the bidders, so one list can start many runs. The seed fixes the market's draws and the tie breaks. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way.
+`run` works on a deep copy of the bidders, so one list can start many runs. The seed fixes the market's draws, the tie breaks and the events. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way.
 
 ## Write a bidder
 
@@ -60,4 +61,5 @@ Each script runs on its own, prints its results, and ends with the answer to its
 | Script | Question |
 |---|---|
 | [getting_started/basic.py](https://github.com/NovelioPI/bidlab/blob/main/examples/getting_started/basic.py) | Does shading to 80% of the value earn more surplus than truthful bidding? |
+| [events/click_value.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/click_value.py) | In a second-price auction, does bidding value × pCTR keep more surplus than bidding value × the average pCTR? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |

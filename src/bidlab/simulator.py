@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
-from bidlab.bidders import Bidder, Request, Result
+from bidlab.bidders import Bidder, Oracle, Request, Result
 from bidlab.checks import is_nonnegative
 from bidlab.market import Market
 from bidlab.seeding import get_seed
@@ -35,6 +35,15 @@ class RunLog:
         Shape ``(steps,)``.
     floor : numpy.ndarray
         Shape ``(steps,)``: the market's floor.
+    ctr : numpy.ndarray
+        Shape ``(steps,)``: the market's click rate.
+    cvr : numpy.ndarray
+        Shape ``(steps,)``: the market's conversion rate.
+    clicked : numpy.ndarray
+        Shape ``(steps,)``: whether the winner's impression was clicked;
+        False without a winner.
+    converted : numpy.ndarray
+        Shape ``(steps,)``: whether that click converted.
 
     Examples
     --------
@@ -52,6 +61,10 @@ class RunLog:
     price: npt.NDArray[np.float64]
     market_price: npt.NDArray[np.float64]
     floor: npt.NDArray[np.float64]
+    ctr: npt.NDArray[np.float64]
+    cvr: npt.NDArray[np.float64]
+    clicked: npt.NDArray[np.bool_]
+    converted: npt.NDArray[np.bool_]
 
     def __post_init__(self) -> None:
         for array in (
@@ -60,6 +73,10 @@ class RunLog:
             self.price,
             self.market_price,
             self.floor,
+            self.ctr,
+            self.cvr,
+            self.clicked,
+            self.converted,
         ):
             array.flags.writeable = False
 
@@ -89,15 +106,15 @@ def run(
     steps : int
         Number of auctions, >= 1.
     seed : int, optional
-        Fixes the market's draws and the tie breaks, so a run repeats with
-        its seed. None, the default, takes the last `set_seed` seed,
+        Fixes the market's draws, the tie breaks and the events, so a run
+        repeats with its seed. None, the default, takes the last `set_seed` seed,
         or fresh entropy when it was never called. `RunLog.seed` records the
         seed used, so any run can be repeated.
 
     Returns
     -------
     RunLog
-        The bids, winners, prices and market draws of every auction.
+        The bids, winners, prices, events and market draws of every auction.
 
     Raises
     ------
@@ -128,9 +145,13 @@ def run(
         raise ValueError(f"steps must be >= 1, got {steps}")
 
     run_seed = get_seed(seed)
-    market_seed, tie_seed = np.random.SeedSequence(run_seed).spawn(2)
+    market_seed, tie_seed, event_seed = np.random.SeedSequence(run_seed).spawn(3)
     tie_rng = np.random.default_rng(tie_seed)
     draws = market.draw(np.random.default_rng(market_seed), steps)
+    # Drawn before any auction, so a seed gives the same event
+    click_draw, conversion_draw = np.random.default_rng(event_seed).random((2, steps))
+    would_click = click_draw < draws.ctr
+    would_convert = would_click & (conversion_draw < draws.cvr)
 
     running = [copy.deepcopy(bidder) for bidder in bidders]
     bids = np.zeros((steps, len(running)))
@@ -139,7 +160,8 @@ def run(
 
     for step in range(steps):
         floor = float(draws.floor[step])
-        request = Request(step, floor)
+        oracle = Oracle(float(draws.ctr[step]), float(draws.cvr[step]))
+        request = Request(step, floor, oracle)
 
         for index, bidder in enumerate(running):
             bid = bidder.bid(request)
@@ -159,8 +181,28 @@ def run(
         )
 
         for index, bidder in enumerate(running):
-            won = index == winner[step]
-            paid = float(price[step]) if won else 0.0
-            bidder.update(Result(step, float(bids[step, index]), bool(won), paid))
+            won = bool(index == winner[step])
+            bidder.update(
+                Result(
+                    step,
+                    float(bids[step, index]),
+                    won,
+                    float(price[step]) if won else 0.0,
+                    won and bool(would_click[step]),
+                    won and bool(would_convert[step]),
+                )
+            )
 
-    return RunLog(run_seed, bids, winner, price, draws.market_price, draws.floor)
+    has_winner = winner != NO_WINNER
+    return RunLog(
+        run_seed,
+        bids,
+        winner,
+        price,
+        draws.market_price,
+        draws.floor,
+        draws.ctr,
+        draws.cvr,
+        has_winner & would_click,
+        has_winner & would_convert,
+    )

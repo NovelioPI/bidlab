@@ -1,5 +1,6 @@
-"""`Market`: the price and floor each auction faces from outside the bidders."""
+"""`Market`: the price, floor and event rates of each auction."""
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,10 +9,14 @@ import numpy.typing as npt
 from bidlab.checks import is_nonnegative
 from bidlab.patterns import Pattern, Source
 
+# The highest value of each setting. The order sets each setting's stream, so
+# a new setting goes last and moves no earlier draw.
+_LIMITS = {"market_price": math.inf, "floor": math.inf, "ctr": 1.0, "cvr": 1.0}
+
 
 @dataclass(frozen=True, eq=False)
 class MarketDraws:
-    """The market price and floor of every step in a run.
+    """The market price, floor and event rates of every step in a run.
 
     Parameters
     ----------
@@ -19,6 +24,10 @@ class MarketDraws:
         Shape ``(steps,)``.
     floor : numpy.ndarray
         Shape ``(steps,)``.
+    ctr : numpy.ndarray
+        Shape ``(steps,)``: the chance a won impression is clicked.
+    cvr : numpy.ndarray
+        Shape ``(steps,)``: the chance a click converts.
 
     Examples
     --------
@@ -31,14 +40,17 @@ class MarketDraws:
 
     market_price: npt.NDArray[np.float64]
     floor: npt.NDArray[np.float64]
+    ctr: npt.NDArray[np.float64]
+    cvr: npt.NDArray[np.float64]
 
 
 @dataclass(frozen=True)
 class Market:
-    """The market price and the floor of each auction.
+    """The market price, the floor and the event rates of each auction.
 
     Each setting is a number, the same at every step, or a pattern from
-    `bidlab.patterns`, drawn once per step. A drawn value below 0 counts as 0.
+    `bidlab.patterns`, drawn once per step. A drawn value below 0 counts as 0,
+    and a drawn rate above 1 counts as 1.
 
     Parameters
     ----------
@@ -47,11 +59,17 @@ class Market:
         win. Use 0 for no outside bid.
     floor : float or Pattern, optional
         The publisher's floor; a bid must be at or above it to win.
+    ctr : float or Pattern, optional
+        The chance a won impression is clicked, in [0, 1]. The default, 0,
+        means no clicks.
+    cvr : float or Pattern, optional
+        The chance a click converts, in [0, 1].
 
     Raises
     ------
     ValueError
-        If a setting is neither a pattern nor a finite number >= 0.
+        If a setting is neither a pattern nor a finite number >= 0, or a
+        rate is above 1.
 
     Examples
     --------
@@ -65,26 +83,32 @@ class Market:
     >>> draws = market.draw(np.random.default_rng(0), steps=3)
     >>> draws.floor.tolist()
     [0.1, 0.1, 0.1]
+    >>> clicks = bl.Market(market_price=0.0, ctr=bl.patterns.Beta(1, 19))
+    >>> round(float(clicks.draw(np.random.default_rng(0), steps=10_000).ctr.mean()), 2)
+    0.05
     """
 
     market_price: Source
     floor: Source = 0.0
+    ctr: Source = 0.0
+    cvr: Source = 0.0
 
     def __post_init__(self) -> None:
-        for name in ("market_price", "floor"):
+        for name, limit in _LIMITS.items():
             value = getattr(self, name)
             if isinstance(value, Pattern):
                 continue
 
-            if not is_nonnegative(value):
+            if not is_nonnegative(value) or value > limit:
                 raise ValueError(
-                    f"{name} must be a pattern or a finite number >= 0, got {value!r}"
+                    f"{name} must be a pattern or a finite number in [0, {limit:g}],"
+                    f" got {value!r}"
                 )
 
             object.__setattr__(self, name, float(value))
 
     def draw(self, rng: np.random.Generator, steps: int) -> MarketDraws:
-        """Draw the market price and floor of every step in a run.
+        """Draw the market price, floor and event rates of every step in a run.
 
         Parameters
         ----------
@@ -96,21 +120,18 @@ class Market:
         Returns
         -------
         MarketDraws
-            One market price and one floor per step.
+            One market price, floor, CTR and CVR per step.
 
         Raises
         ------
         ValueError
             If a pattern returns the wrong shape or a non-finite value.
         """
-        # Each setting has its own stream, so drawing the floor moves no price.
-        price_rng, floor_rng = rng.spawn(2)
-        settings = {
-            "market_price": (self.market_price, price_rng),
-            "floor": (self.floor, floor_rng),
-        }
+        # Each setting has its own stream, so drawing one moves no other.
+        streams = rng.spawn(len(_LIMITS))
         drawn: dict[str, npt.NDArray[np.float64]] = {}
-        for name, (source, stream) in settings.items():
+        for (name, limit), stream in zip(_LIMITS.items(), streams, strict=True):
+            source = getattr(self, name)
             if not isinstance(source, Pattern):
                 drawn[name] = np.full(steps, source)
                 continue
@@ -122,6 +143,6 @@ class Market:
                     f"got shape {values.shape}"
                 )
 
-            drawn[name] = np.maximum(values, 0.0)
+            drawn[name] = np.clip(values, 0.0, limit)
 
-        return MarketDraws(drawn["market_price"], drawn["floor"])
+        return MarketDraws(**drawn)

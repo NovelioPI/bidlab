@@ -8,6 +8,32 @@ from bidlab.checks import is_nonnegative
 
 
 @dataclass(frozen=True)
+class Oracle:
+    """The true event rates of one impression.
+
+    A real bidder only estimates them, with a pCTR or pCVR model. To test a
+    model's error, add it in the bidder's own code.
+
+    Parameters
+    ----------
+    ctr : float
+        The chance the impression is clicked if it is won.
+    cvr : float
+        The chance a click converts.
+
+    Examples
+    --------
+    >>> import bidlab as bl
+    >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1)
+    >>> round(oracle.ctr * oracle.cvr, 3)
+    0.005
+    """
+
+    ctr: float
+    cvr: float
+
+
+@dataclass(frozen=True)
 class Request:
     """What a bidder sees before it bids.
 
@@ -17,23 +43,27 @@ class Request:
         The auction's index in the run, from 0.
     floor : float
         The lowest bid that can win: the market's floor.
+    oracle : Oracle, optional
+        The impression's true event rates, from the market.
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> bl.Request(step=0, floor=0.1)
-    Request(step=0, floor=0.1)
+    >>> request = bl.Request(step=0, floor=0.1, oracle=bl.Oracle(ctr=0.05, cvr=0.1))
+    >>> request.oracle.ctr
+    0.05
     """
 
     step: int
     floor: float
+    oracle: Oracle = Oracle(ctr=0.0, cvr=0.0)
 
 
 @dataclass(frozen=True)
 class Result:
     """What a bidder learns after an auction.
 
-    A loser never sees the winning price.
+    A loser never sees the winning price, and never clicks or converts.
 
     Parameters
     ----------
@@ -45,11 +75,18 @@ class Result:
         Whether the bid won.
     price : float
         The price the bidder paid; 0 when it lost.
+    clicked : bool
+        Whether the won impression was clicked.
+    converted : bool
+        Whether the click converted.
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> bl.Result(step=0, bid=0.5, won=True, price=0.3).price
+    >>> result = bl.Result(
+    ...     step=0, bid=0.5, won=True, price=0.3, clicked=True, converted=False
+    ... )
+    >>> result.price
     0.3
     """
 
@@ -57,6 +94,8 @@ class Result:
     bid: float
     won: bool
     price: float
+    clicked: bool
+    converted: bool
 
 
 class Bidder(ABC):

@@ -9,12 +9,18 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 ### Breaking
 
 - bidlab is rewritten from a small core. `run(market, bidders, auction, steps, seed=0)` runs one list of bidders and returns a `RunLog` of bids, winners, prices, market prices and floors.
-- `Market(market_price, floor=0.0)` draws only the market price and floor. Features, segments, rates, `BySegment`, `custom` and `ReplayMarket` are removed.
+- `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Features, segments, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. A bidder holds its own value; `Truthful(value)` and `Shade(value, factor)` are the built-in bidders.
-- Removed: `SimConfig`, `Campaign`, budgets, events, `Stack`, `OracleValue`, the pacing and bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
+- Removed: `SimConfig`, `Campaign`, budgets, `Event`, `Stack`, `OracleValue`, the pacing and bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
 - `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
 - numpy is the only dependency; the `pandas` extra is removed.
 - `run` takes the auction as `"first"` or `"second"`. `FirstPrice`, `SecondPrice` and `reserve` are removed; the market's `floor` is the lowest bid that can win.
+
+### Events
+
+- `Market(ctr=..., cvr=...)` sets the chance a won impression is clicked, and the chance a click converts: a number in [0, 1] or a pattern, such as `Beta`.
+- `Request.oracle` holds the step's true rates, as `bl.Oracle(ctr, cvr)`. `Result.clicked` and `Result.converted` tell the winner its events; a loser gets False.
+- `RunLog` records `ctr`, `cvr`, `clicked` and `converted`. Events come from their own stream, drawn for every step before the auctions, so a seed gives the same click draws whichever bidder wins.
 
 ### Runs
 
