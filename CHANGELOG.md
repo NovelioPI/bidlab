@@ -8,10 +8,11 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 ### Breaking
 
-- bidlab is rewritten from a small core. `run(market, bidders, auction, steps, seed=0)` runs one list of bidders and returns a `RunLog` of bids, winners, prices, market prices and floors.
+- bidlab is rewritten from a small core. `run(market, campaigns, auction, steps, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
 - `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Features, segments, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed.
-- `Bidder` has two hooks: `bid(request)` and `update(result)`. A bidder holds its own value; `Truthful(value)` and `Shade(value, factor)` are the built-in bidders.
-- Removed: `SimConfig`, `Campaign`, budgets, `Event`, `Stack`, `OracleValue`, the pacing and bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
+- `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they read the value from `request.value`.
+- `Campaign(bidder, value, budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed.
+- Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
 - `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
 - numpy is the only dependency; the `pandas` extra is removed.
 - `run` takes the auction as `"first"` or `"second"`. `FirstPrice`, `SecondPrice` and `reserve` are removed; the market's `floor` is the lowest bid that can win.
@@ -19,8 +20,20 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 ### Events
 
 - `Market(ctr=..., cvr=...)` sets the chance a won impression is clicked, and the chance a click converts: a number in [0, 1] or a pattern, such as `Beta`.
-- `Request.oracle` holds the step's true rates, as `bl.Oracle(ctr, cvr)`. `Result.clicked` and `Result.converted` tell the winner its events; a loser gets False.
+- `Request.oracle` holds what only the simulator knows, as `bl.Oracle(ctr, cvr, market_price)`: the step's true rates and market price. `Result.clicked` and `Result.converted` tell the winner its events; a loser gets False.
 - `RunLog` records `ctr`, `cvr`, `clicked` and `converted`. Events come from their own stream, drawn for every step before the auctions, so a seed gives the same click draws whichever bidder wins.
+
+### Budgets
+
+- `run` draws the whole market first. A campaign with `budget=None` gets `budget_fraction` × `MarketDraws.cost(value)`: the cost of winning every impression worth its value, alone against the market. `budget=math.inf` means no budget.
+- The budget caps spend: a bid above the budget left counts as no bid. `Request` shows `value` and `budget_left`; `RunLog.budget` records each campaign's budget.
+- `Campaign(min_bid=0.0, max_bid=None)` limits each bid: a bid below `min_bid` counts as 0, and a bid above `max_bid` counts as `max_bid`.
+
+### Episodes
+
+- `run(..., episodes=1)` runs `episodes` days of `steps` auctions. Each day, every campaign's budget left resets, and a `budget=None` budget is sized from that day's draws. Bidders keep their state between days.
+- `Request` shows `steps_left`, the auctions left in the day with this one included. `Request` has no `step`; `steps_left` resets when a new day starts.
+- `RunLog` arrays have shape `(episodes, steps)`, `bids` has `(episodes, steps, campaigns)` and `budget` has `(episodes, campaigns)`, even with one episode. `Market.draw(rng, steps, episodes=1)` returns arrays of shape `(episodes, steps)`, and `MarketDraws.cost` returns one cost per episode. With `episodes=1`, every draw is the same as before.
 
 ### Runs
 

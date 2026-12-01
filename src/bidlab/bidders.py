@@ -1,18 +1,18 @@
 """`Bidder`: the base class of every bidding method, and two built-in bidders."""
 
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import override
 
-from bidlab.checks import is_nonnegative
-
 
 @dataclass(frozen=True)
 class Oracle:
-    """The true event rates of one impression.
+    """What the simulator knows about an impression and a real bidder does not.
 
-    A real bidder only estimates them, with a pCTR or pCVR model. To test a
-    model's error, add it in the bidder's own code.
+    A real bidder estimates the rates with a pCTR or pCVR model, and the
+    market price from its past wins and losses. To test an estimate's error,
+    add it in the bidder's own code.
 
     Parameters
     ----------
@@ -20,17 +20,21 @@ class Oracle:
         The chance the impression is clicked if it is won.
     cvr : float
         The chance a click converts.
+    market_price : float
+        The highest bid from outside the campaigns; a bid must be above it to
+        win.
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1)
-    >>> round(oracle.ctr * oracle.cvr, 3)
-    0.005
+    >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1, market_price=0.4)
+    >>> round(oracle.ctr * oracle.cvr, 3), oracle.market_price
+    (0.005, 0.4)
     """
 
     ctr: float
     cvr: float
+    market_price: float
 
 
 @dataclass(frozen=True)
@@ -39,24 +43,34 @@ class Request:
 
     Parameters
     ----------
-    step : int
-        The auction's index in the run, from 0.
     floor : float
         The lowest bid that can win: the market's floor.
+    value : float
+        The campaign's value of one impression.
+    steps_left : int, optional
+        Auctions left in the episode, this one included: the clock, which a
+        real bidder knows. It resets when a new episode starts.
+    budget_left : float, optional
+        The campaign's budget not yet spent; ``math.inf`` without a budget.
+        A bid above it counts as no bid.
     oracle : Oracle, optional
-        The impression's true event rates, from the market.
+        The impression's true event rates and market price. The default has
+        no events and no market price.
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> request = bl.Request(step=0, floor=0.1, oracle=bl.Oracle(ctr=0.05, cvr=0.1))
-    >>> request.oracle.ctr
-    0.05
+    >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1, market_price=0.4)
+    >>> request = bl.Request(floor=0.1, value=1.0, oracle=oracle)
+    >>> request.oracle.ctr, request.budget_left, request.steps_left
+    (0.05, inf, 1)
     """
 
-    step: int
     floor: float
-    oracle: Oracle = Oracle(ctr=0.0, cvr=0.0)
+    value: float
+    steps_left: int = 1
+    budget_left: float = math.inf
+    oracle: Oracle = Oracle(ctr=0.0, cvr=0.0, market_price=0.0)
 
 
 @dataclass(frozen=True)
@@ -68,9 +82,9 @@ class Result:
     Parameters
     ----------
     step : int
-        The auction's index in the run, from 0.
+        The auction's index in its episode, from 0.
     bid : float
-        The bidder's own bid.
+        The bidder's own bid, after its campaign's ``min_bid`` and ``max_bid``.
     won : bool
         Whether the bid won.
     price : float
@@ -102,33 +116,28 @@ class Bidder(ABC):
     """The base class of every bidding method.
 
     Subclass it and write `bid`. Write `update` to learn from each auction's
-    result. A bidder takes its settings, such as its value per impression, as
-    constructor arguments.
+    result. A bidder takes its own settings as constructor arguments; the
+    value and the budget belong to its `Campaign`.
 
     Examples
     --------
-    A bidder that bids its value until it has won ``wins`` auctions:
+    A bidder that bids the value until it has won ``wins`` auctions:
 
+    >>> import math
     >>> import bidlab as bl
     >>> class UntilWins(bl.Bidder):
-    ...     def __init__(self, value, wins):
-    ...         self.value = value
+    ...     def __init__(self, wins):
     ...         self.wins_left = wins
     ...     def bid(self, request):
-    ...         return self.value if self.wins_left > 0 else 0.0
+    ...         return request.value if self.wins_left > 0 else 0.0
     ...     def update(self, result):
     ...         self.wins_left -= result.won
     >>> market = bl.Market(market_price=0.0, floor=0.1)
-    >>> log = bl.run(market, [UntilWins(1.0, wins=2)], "first", steps=4)
+    >>> campaign = bl.Campaign(UntilWins(wins=2), value=1.0, budget=math.inf)
+    >>> log = bl.run(market, [campaign], "second", steps=4)
     >>> log.winner.tolist()
-    [0, 0, -1, -1]
+    [[0, 0, -1, -1]]
     """
-
-    def __init__(self, value: float) -> None:
-        if not is_nonnegative(value):
-            raise ValueError(f"value must be a finite number >= 0, got {value!r}")
-
-        self.value = float(value)
 
     @abstractmethod
     def bid(self, request: Request) -> float:
@@ -158,26 +167,16 @@ class Bidder(ABC):
 class Truthful(Bidder):
     """Bid the value of an impression.
 
-    Parameters
-    ----------
-    value : float
-        The bidder's value of one impression, >= 0.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is not a finite number >= 0.
-
     Examples
     --------
     >>> import bidlab as bl
-    >>> bl.Truthful(0.5).bid(bl.Request(step=0, floor=0.0))
+    >>> bl.Truthful().bid(bl.Request(floor=0.0, value=0.5))
     0.5
     """
 
     @override
     def bid(self, request: Request) -> float:
-        return self.value
+        return request.value
 
 
 class Shade(Bidder):
@@ -188,27 +187,22 @@ class Shade(Bidder):
 
     Parameters
     ----------
-    value : float
-        The bidder's value of one impression, >= 0.
     factor : float
-        The share of ``value`` to bid, in [0, 1].
+        The share of the value to bid, in [0, 1].
 
     Raises
     ------
     ValueError
-        If ``value`` is not a finite number >= 0, or ``factor`` is outside
-        [0, 1].
+        If ``factor`` is outside [0, 1].
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> bl.Shade(0.5, factor=0.8).bid(bl.Request(step=0, floor=0.0))
+    >>> bl.Shade(factor=0.8).bid(bl.Request(floor=0.0, value=0.5))
     0.4
     """
 
-    def __init__(self, value: float, factor: float):
-        super().__init__(value)
-
+    def __init__(self, factor: float):
         # A negated check also catches NaN, which fails every comparison.
         if not 0 <= factor <= 1:
             raise ValueError(f"factor must be in [0, 1], got {factor}")
@@ -217,4 +211,4 @@ class Shade(Bidder):
 
     @override
     def bid(self, request: Request) -> float:
-        return self.value * self.factor
+        return request.value * self.factor

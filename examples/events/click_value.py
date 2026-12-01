@@ -3,7 +3,8 @@
 Both bidders value a click at 1. `ClickValue` bids 1 × each impression's
 pCTR, read from ``request.oracle``. `AverageClick` bids 1 × the market's
 average pCTR every time. Each bidder runs alone against the same market, with
-the same seeds, so both face the same prices, rates and click draws.
+the same seeds and no budget, so both face the same prices, rates and click
+draws.
 """
 
 import math
@@ -22,25 +23,26 @@ market = bl.Market(
 
 class ClickValue(bl.Bidder):
     def bid(self, request):
-        return self.value * request.oracle.ctr
+        return request.value * request.oracle.ctr
 
 
 class AverageClick(bl.Bidder):
     def bid(self, request):
-        return self.value * MEAN_CTR
+        return request.value * MEAN_CTR
 
 
 def surplus(bidder: bl.Bidder) -> float:
     total = 0.0
     for seed in SEEDS:
-        log = bl.run(market, [bidder], "second", steps=10_000, seed=seed)
+        campaign = bl.Campaign(bidder, value=CLICK_VALUE, budget=math.inf)
+        log = bl.run(market, [campaign], "second", steps=10_000, seed=seed)
         total += CLICK_VALUE * log.clicked.sum() - log.price.sum()
 
     return total / len(SEEDS)
 
 
-per_impression = surplus(ClickValue(CLICK_VALUE))
-average = surplus(AverageClick(CLICK_VALUE))
+per_impression = surplus(ClickValue())
+average = surplus(AverageClick())
 print(f"value × pCTR surplus per run:         {per_impression:.1f}")
 print(f"value × average pCTR surplus per run: {average:.1f}")
 print(

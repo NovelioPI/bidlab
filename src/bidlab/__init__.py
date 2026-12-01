@@ -1,11 +1,12 @@
 """bidlab: a bidder-side ad auction simulator.
 
-Build a `Market`, a list of bidders and an auction, then call `run`.
+Build a `Market`, a list of `Campaign` objects and an auction, then call `run`.
 """
 
 from bidlab import patterns
 from bidlab.auctions import NO_WINNER, Auction
 from bidlab.bidders import Bidder, Oracle, Request, Result, Shade, Truthful
+from bidlab.campaign import Campaign
 from bidlab.market import Market, MarketDraws
 from bidlab.seeding import set_seed
 from bidlab.simulator import RunLog, run
@@ -14,6 +15,7 @@ __all__ = [
     "NO_WINNER",
     "Auction",
     "Bidder",
+    "Campaign",
     "Market",
     "MarketDraws",
     "Oracle",

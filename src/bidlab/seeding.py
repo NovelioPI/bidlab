@@ -41,7 +41,8 @@ def set_seed(seed: int) -> None:
     >>> np.random.rand() == first
     True
     >>> market = bl.Market(market_price=0.0)
-    >>> bl.run(market, [bl.Truthful(1.0)], "first", steps=1).seed
+    >>> campaign = bl.Campaign(bl.Truthful(), value=1.0)
+    >>> bl.run(market, [campaign], "first", steps=1).seed
     0
     """
     global _global_seed
