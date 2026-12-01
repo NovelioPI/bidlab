@@ -4,6 +4,23 @@ This file lists the changes in each bidlab release, newest first.
 
 bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor version may break the API; each break is listed under **Breaking**.
 
+## Unreleased
+
+### Breaking
+
+- bidlab is rewritten from a small core. `run(market, bidders, auction, steps, seed=0)` runs one list of bidders and returns a `RunLog` of bids, winners, prices, market prices and floors.
+- `Market(market_price, floor=0.0)` draws only the market price and floor. Features, segments, rates, `BySegment`, `custom` and `ReplayMarket` are removed.
+- `Bidder` has two hooks: `bid(request)` and `update(result)`. A bidder holds its own value; `Truthful(value)` and `Shade(value, factor)` are the built-in bidders.
+- Removed: `SimConfig`, `Campaign`, budgets, events, `Stack`, `OracleValue`, the pacing and bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
+- `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
+- numpy is the only dependency; the `pandas` extra is removed.
+- `run` takes the auction as `"first"` or `"second"`. `FirstPrice`, `SecondPrice` and `reserve` are removed; the market's `floor` is the lowest bid that can win.
+
+### Runs
+
+- `bl.set_seed(seed)` seeds `random` and numpy's global generator, for bidder code that draws from them. `run` never draws from them.
+- `run(seed=None)`, the default, takes the last `set_seed` seed, or fresh entropy when there is none. `RunLog.seed` records the seed used.
+
 ## 0.6.0 (2026-11-24)
 
 ### Markets

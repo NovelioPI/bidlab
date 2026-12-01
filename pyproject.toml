@@ -20,16 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "cloudpickle>=3.0",
     "numpy>=2.0",
-    "psutil>=5.9",
-    "scipy>=1.13",
-    "tqdm>=4.66",
-]
-
-[project.optional-dependencies]
-pandas = [
-    "pandas>=2.0",
 ]
 
 [project.urls]
@@ -40,10 +31,10 @@ Changelog = "https://github.com/NovelioPI/bidlab/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
-    "polars>=1.0",
+    "flake8>=7.5.0",
+    "flake8-clean-block>=0.1.2",
     "pyright>=1.1.414",
     "ruff>=0.17.5",
-    "scipy-stubs>=1.18.1.1",
 ]
 
 [build-system]
@@ -51,15 +42,20 @@ requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
 
 [tool.ruff.lint]
-extend-select = ["D"]
+# NPY002 and TID251 keep library code off the global generators that set_seed owns.
+extend-select = ["D", "NPY002", "TID251"]
 # Magic methods such as __post_init__ and __len__ describe themselves.
 ignore = ["D105"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"random".msg = "Use a numpy Generator passed in; only bidlab.seeding touches the global random module."
+
 [tool.ruff.lint.per-file-ignores]
 "examples/*" = ["D"]
+"src/bidlab/seeding.py" = ["NPY002", "TID251"]
 
 [tool.pyright]
 include = ["src"]
