@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import override
 
+from bidlab.clock import Time
+
 
 @dataclass(frozen=True)
 class Oracle:
@@ -49,9 +51,12 @@ class Request:
         The lowest bid that can win: the market's floor.
     value : float
         The campaign's value of one impression.
-    steps_left : int, optional
-        Auctions left in the episode, this one included: the clock, which a
-        real bidder knows. It resets when a new episode starts.
+    requests_left : int, optional
+        Requests left in the day, this one included. It resets when a new
+        day starts.
+    time : Time, optional
+        When the request arrives: ``time.day``, ``time.hour`` and
+        ``time.now_s``, the seconds since midnight.
     budget_left : float, optional
         The campaign's budget not yet spent; ``math.inf`` without a budget.
         A bid above it counts as no bid.
@@ -75,7 +80,8 @@ class Request:
 
     floor: float
     value: float
-    steps_left: int = 1
+    requests_left: int = 1
+    time: Time = Time(day=0, now_s=0.0)
     budget_left: float = math.inf
     oracle: Oracle = Oracle(ctr=0.0, cvr=0.0, market_price=0.0)
     features: Mapping[str, str] = MappingProxyType({})
@@ -89,8 +95,6 @@ class Result:
 
     Parameters
     ----------
-    step : int
-        The auction's index in its episode, from 0.
     bid : float
         The bidder's own bid, after its campaign's ``min_bid`` and ``max_bid``.
     won : bool
@@ -105,14 +109,11 @@ class Result:
     Examples
     --------
     >>> import bidlab as bl
-    >>> result = bl.Result(
-    ...     step=0, bid=0.5, won=True, price=0.3, clicked=True, converted=False
-    ... )
+    >>> result = bl.Result(bid=0.5, won=True, price=0.3, clicked=True, converted=False)
     >>> result.price
     0.3
     """
 
-    step: int
     bid: float
     won: bool
     price: float
@@ -142,7 +143,7 @@ class Bidder(ABC):
     ...         self.wins_left -= result.won
     >>> market = bl.Market(market_price=0.0, floor=0.1)
     >>> campaign = bl.Campaign(UntilWins(wins=2), value=1.0, budget=math.inf)
-    >>> log = bl.run(market, [campaign], "second", steps=4)
+    >>> log = bl.run(market, [campaign], "second", requests_per_day=4)
     >>> log.winner.tolist()
     [[0, 0, -1, -1]]
     """

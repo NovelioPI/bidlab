@@ -9,6 +9,7 @@ import numpy.typing as npt
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
 from bidlab.bidders import Oracle, Result
 from bidlab.campaign import Campaign
+from bidlab.clock import Time
 from bidlab.features import FeatureCodes
 from bidlab.market import Market
 from bidlab.seeding import get_seed
@@ -16,24 +17,26 @@ from bidlab.seeding import get_seed
 
 @dataclass(frozen=True, eq=False)
 class RunLog:
-    """What a run recorded, one row per auction.
+    """What a run recorded, one row per request.
 
     The arrays are read-only. Each array without its own shape below has shape
-    ``(episodes, steps)``.
+    ``(days, requests_per_day)``, such as ``log.winner[day, request]``.
 
     Parameters
     ----------
     seed : int
         The run's seed.
     budget : numpy.ndarray
-        Shape ``(episodes, campaigns)``: each campaign's budget for each
-        episode, with a None budget sized from that episode's draws.
+        Shape ``(days, campaigns)``: each campaign's budget for each day,
+        with a None budget sized from that day's draws.
     bids : numpy.ndarray
-        Shape ``(episodes, steps, campaigns)``.
+        Shape ``(days, requests_per_day, campaigns)``.
     winner : numpy.ndarray
         The winning campaign's index, or -1 when no campaign won.
     price : numpy.ndarray
         The price the winner paid; 0 without a winner.
+    time : numpy.ndarray
+        The second of the day at which the request arrived.
     market_price : numpy.ndarray
         The highest bid from outside the campaigns.
     floor : numpy.ndarray
@@ -48,7 +51,7 @@ class RunLog:
     converted : numpy.ndarray
         Whether that click converted.
     features : FeatureCodes
-        Each feature's value per step, as a code: ``features["zone"]``.
+        Each feature's value per request, as a code: ``features["zone"]``.
         ``features.decode("zone")`` gives the value names, and
         ``features.info()`` prints which code is which value. Empty without
         features.
@@ -58,9 +61,11 @@ class RunLog:
     >>> import bidlab as bl
     >>> market = bl.Market(market_price=0.5, floor=0.1)
     >>> campaign = bl.Campaign(bl.Truthful(), value=1.0, budget=1.2)
-    >>> log = bl.run(market, [campaign], "second", steps=4)
+    >>> log = bl.run(market, [campaign], "second", requests_per_day=4)
     >>> log.budget.tolist(), log.winner.tolist(), log.price.tolist()
     ([[1.2]], [[0, -1, -1, -1]], [[0.5, 0.0, 0.0, 0.0]])
+    >>> log.time.tolist()
+    [[0.0, 21600.0, 43200.0, 64800.0]]
     """
 
     seed: int
@@ -68,6 +73,7 @@ class RunLog:
     bids: npt.NDArray[np.float64]
     winner: npt.NDArray[np.int64]
     price: npt.NDArray[np.float64]
+    time: npt.NDArray[np.float64]
     market_price: npt.NDArray[np.float64]
     floor: npt.NDArray[np.float64]
     ctr: npt.NDArray[np.float64]
@@ -82,6 +88,7 @@ class RunLog:
             self.bids,
             self.winner,
             self.price,
+            self.time,
             self.market_price,
             self.floor,
             self.ctr,
@@ -97,16 +104,18 @@ def run(
     market: Market,
     campaigns: Sequence[Campaign],
     auction: Auction,
-    steps: int,
-    episodes: int = 1,
+    requests_per_day: int,
+    days: int = 1,
     seed: int | None = None,
 ) -> RunLog:
-    """Run ``episodes`` × ``steps`` auctions between the campaigns and the market.
+    """Run ``days`` × ``requests_per_day`` auctions between the campaigns and the market.
 
-    An episode is a day of ``steps`` auctions. The market is drawn for the
-    whole run first. At the start of each episode, every campaign's budget
-    left resets, and a campaign with ``budget=None`` is sized from that
-    episode's draws. Bidders keep their state from one episode to the next.
+    Each request is one auction. The market is drawn for the whole run
+    first, with each request's time of day: spread evenly over the day, or by
+    the ``hour_bucket`` shares of the market's features. At the start of each
+    day, every campaign's budget left resets, and a campaign with
+    ``budget=None`` is sized from that day's draws. Bidders keep their state
+    from one day to the next.
 
     Each bid is capped at its campaign's ``max_bid``. A bid below its
     ``min_bid`` or the floor, or above its budget left, counts as 0, so no
@@ -120,16 +129,18 @@ def run(
     Parameters
     ----------
     market : Market
-        Draws each auction's market price, floor, event rates and features.
+        Draws each request's time, market price, floor, event rates and
+        features.
     campaigns : sequence of Campaign
         The campaigns; their order sets their index in the log.
     auction : {"first", "second"}
         Which price the winner pays: its own bid, or the highest of the next
         bid, the floor and the market price.
-    steps : int
-        Number of auctions in one episode, >= 1.
-    episodes : int, optional
-        Number of episodes, >= 1.
+    requests_per_day : int
+        Number of requests, and auctions, in one day, >= 1. A DSP that gets 10
+        requests per second gets ``10 * 86_400``.
+    days : int, optional
+        Number of days, >= 1.
     seed : int, optional
         Fixes the market's draws, the tie breaks and the events, so a run
         repeats with its seed. None, the default, takes the last `set_seed` seed,
@@ -139,13 +150,13 @@ def run(
     Returns
     -------
     RunLog
-        The bids, winners, prices, events and market draws of every auction.
+        The bids, winners, prices, events and market draws of every request.
 
     Raises
     ------
     ValueError
         If ``auction`` is not ``"first"`` or ``"second"``, ``campaigns`` is
-        empty, ``steps`` or ``episodes`` < 1, ``seed`` < 0, or a bidder
+        empty, ``requests_per_day`` or ``days`` < 1, ``seed`` < 0, or a bidder
         returns a negative or non-finite bid.
 
     Examples
@@ -157,7 +168,7 @@ def run(
     ...     bl.Campaign(bl.Shade(factor=0.5), value=1.0, budget=math.inf),
     ... ]
     >>> market = bl.Market(market_price=0.0, floor=0.2)
-    >>> log = bl.run(market, campaigns, "second", steps=2)
+    >>> log = bl.run(market, campaigns, "second", requests_per_day=2)
     >>> log.winner.tolist(), log.price.tolist()
     ([[0, 0]], [[0.5, 0.5]])
     """
@@ -167,62 +178,67 @@ def run(
     if not campaigns:
         raise ValueError("campaigns must not be empty")
 
-    if steps < 1:
-        raise ValueError(f"steps must be >= 1, got {steps}")
+    if requests_per_day < 1:
+        raise ValueError(f"requests_per_day must be >= 1, got {requests_per_day}")
 
-    if episodes < 1:
-        raise ValueError(f"episodes must be >= 1, got {episodes}")
+    if days < 1:
+        raise ValueError(f"days must be >= 1, got {days}")
 
     run_seed = get_seed(seed)
     market_seed, tie_seed, event_seed = np.random.SeedSequence(run_seed).spawn(3)
     tie_rng = np.random.default_rng(tie_seed)
-    draws = market.draw(np.random.default_rng(market_seed), steps, episodes)
-    # Drawn before any auction, so a seed gives the same event
-    event_draw = np.random.default_rng(event_seed).random((2, episodes * steps))
-    click_draw, conversion_draw = event_draw.reshape(2, episodes, steps)
+    draws = market.draw(np.random.default_rng(market_seed), requests_per_day, days)
+    # Drawn before any auction, so a seed gives the same events whoever wins.
+    event_draw = np.random.default_rng(event_seed).random((2, days * requests_per_day))
+    click_draw, conversion_draw = event_draw.reshape(2, days, requests_per_day)
     would_click = click_draw < draws.ctr
     would_convert = would_click & (conversion_draw < draws.cvr)
 
-    budget = np.zeros((episodes, len(campaigns)))
-    bids = np.zeros((episodes, steps, len(campaigns)))
-    winner = np.full((episodes, steps), NO_WINNER)
-    price = np.zeros((episodes, steps))
+    budget = np.zeros((days, len(campaigns)))
+    bids = np.zeros((days, requests_per_day, len(campaigns)))
+    winner = np.full((days, requests_per_day), NO_WINNER)
+    price = np.zeros((days, requests_per_day))
 
-    for episode in range(episodes):
+    for day in range(days):
         for index, campaign in enumerate(campaigns):
-            campaign.start(draws, episode)
-            budget[episode, index] = campaign.budget_left
+            campaign.start(draws, day)
+            budget[day, index] = campaign.budget_left
 
-        for step in range(steps):
-            floor = float(draws.floor[episode, step])
-            market_price = float(draws.market_price[episode, step])
-            ctr, cvr = draws.ctr[episode, step], draws.cvr[episode, step]
-            oracle = Oracle(float(ctr), float(cvr), market_price)
-            features = draws.features.at(episode, step)
+        for request in range(requests_per_day):
+            # item() returns a Python float, faster than float() on an element.
+            floor = draws.floor.item(day, request)
+            market_price = draws.market_price.item(day, request)
+            ctr, cvr = draws.ctr.item(day, request), draws.cvr.item(day, request)
+            oracle = Oracle(ctr, cvr, market_price)
+            time = Time(day, draws.time.item(day, request))
+            features = draws.features.at(day, request)
             for index, campaign in enumerate(campaigns):
-                bids[episode, step, index] = campaign.bid(
-                    floor, oracle, steps_left=steps - step, features=features
+                bids[day, request, index] = campaign.bid(
+                    floor,
+                    oracle,
+                    requests_left=requests_per_day - request,
+                    time=time,
+                    features=features,
                 )
 
             won_by, paid = pick_winner(
                 auction,
-                bids[episode, step],
+                bids[day, request],
                 tie_rng,
                 floor=floor,
                 market_price=market_price,
             )
-            winner[episode, step], price[episode, step] = won_by, paid
+            winner[day, request], price[day, request] = won_by, paid
             if won_by != NO_WINNER:
                 campaigns[won_by].charge(paid)
 
-            clicked = bool(would_click[episode, step])
-            converted = bool(would_convert[episode, step])
+            clicked = would_click.item(day, request)
+            converted = would_convert.item(day, request)
             for index, campaign in enumerate(campaigns):
                 won = index == won_by
                 campaign.bidder.update(
                     Result(
-                        step,
-                        float(bids[episode, step, index]),
+                        bids.item(day, request, index),
                         won,
                         paid if won else 0.0,
                         won and clicked,
@@ -237,6 +253,7 @@ def run(
         bids,
         winner,
         price,
+        draws.time,
         draws.market_price,
         draws.floor,
         draws.ctr,

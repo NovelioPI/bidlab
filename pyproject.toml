@@ -50,6 +50,10 @@ ignore = ["D105"]
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
+[tool.ruff.lint.flake8-bugbear]
+# Time is a frozen dataclass, so one shared default instance is safe.
+extend-immutable-calls = ["bidlab.clock.Time"]
+
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "random".msg = "Use a numpy Generator passed in; only bidlab.seeding touches the global random module."
 

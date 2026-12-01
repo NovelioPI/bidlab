@@ -8,7 +8,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 ### Breaking
 
-- bidlab is rewritten from a small core. `run(market, campaigns, auction, steps, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
+- bidlab is rewritten from a small core. `run(market, campaigns, auction, requests_per_day, days=1, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
 - `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they read the value from `request.value`.
 - `Campaign(bidder, value, budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed.
@@ -29,17 +29,18 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - The budget caps spend: a bid above the budget left counts as no bid. `Request` shows `value` and `budget_left`; `RunLog.budget` records each campaign's budget.
 - `Campaign(min_bid=0.0, max_bid=None)` limits each bid: a bid below `min_bid` counts as 0, and a bid above `max_bid` counts as `max_bid`.
 
-### Episodes
+### Days and the clock
 
-- `run(..., episodes=1)` runs `episodes` days of `steps` auctions. Each day, every campaign's budget left resets, and a `budget=None` budget is sized from that day's draws. Bidders keep their state between days.
-- `Request` shows `steps_left`, the auctions left in the day with this one included. `Request` has no `step`; `steps_left` resets when a new day starts.
-- `RunLog` arrays have shape `(episodes, steps)`, `bids` has `(episodes, steps, campaigns)` and `budget` has `(episodes, campaigns)`, even with one episode. `Market.draw(rng, steps, episodes=1)` returns arrays of shape `(episodes, steps)`, and `MarketDraws.cost` returns one cost per episode. With `episodes=1`, every draw is the same as before.
+- `run(market, campaigns, auction, requests_per_day, days=1, seed=None)` runs `days` days of `requests_per_day` requests, one auction each. Each day, every campaign's budget left resets, and a `budget=None` budget is sized from that day's draws. Bidders keep their state between days.
+- `Request` shows `requests_left`, the requests left in the day with this one included, and `time`, a `bl.Time(day, now_s)`, where `now_s` is the seconds since midnight, with `hour`, `minute` and `second`. A run has no calendar date: days count from 0. `Result` has no step index.
+- Requests spread evenly over the day. `Features(hour_bucket=[0.1, 0.2, 0.3, 0.4])` splits the day into equal buckets of hours, whose shares set the traffic; the count must divide 24. A request's bucket comes from its time, so `Lift(0.5, hour_bucket={"18-24": 1.5})` sets prices by hour.
+- `RunLog` arrays have shape `(days, requests_per_day)`, `bids` has `(days, requests_per_day, campaigns)` and `budget` has `(days, campaigns)`, even with one day. `RunLog.time` and `MarketDraws.time` hold each request's time. `Market.draw(rng, requests_per_day, days=1)` draws the whole run, and `MarketDraws.cost` returns one cost per day. With `days=1`, every draw is the same as before.
 
 ### Features
 
 - `Market(features=bl.Features(device={"mobile": 0.7, "desktop": 0.3}, zone=3))` gives each request one value of each category feature, drawn by its shares from its own stream. A market without features draws as before.
 - `bl.Lift(base, **multipliers)` makes a market setting depend on the features: `ctr=bl.Lift(0.02, device={"mobile": 1.5})`. Each listed value multiplies the base, and the multipliers of different features stack.
-- `Request.features` shows every bidder the request's values, such as `{"device": "mobile"}`. `RunLog.features` records each step's value as a code: `log.features["zone"]` is an array of codes, `log.features.decode("zone")` gives the value names, `log.features.at(episode, step)` gives one step's values, and `log.features.info()` prints which code is which value.
+- `Request.features` shows every bidder the request's values, such as `{"device": "mobile"}`. `RunLog.features` records each step's value as a code: `log.features["zone"]` is an array of codes, `log.features.decode("zone")` gives the value names, `log.features.at(day, request)` gives one request's values, and `log.features.info()` prints which code is which value.
 
 ### Runs
 

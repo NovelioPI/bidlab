@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.checks import is_nonnegative
+from bidlab.clock import request_times
 from bidlab.features import FeatureCodes, Features
 from bidlab.patterns import Pattern, Source
 
@@ -48,7 +49,7 @@ class Lift:
     ...     ctr=bl.Lift(0.02, device={"mobile": 1.5}),
     ...     features=bl.Features(device={"mobile": 0.5, "desktop": 0.5}),
     ... )
-    >>> draws = market.draw(np.random.default_rng(0), steps=1000)
+    >>> draws = market.draw(np.random.default_rng(0), requests_per_day=1000)
     >>> sorted(set(draws.ctr.ravel().round(3).tolist()))
     [0.02, 0.03]
     """
@@ -93,12 +94,14 @@ class Lift:
 
 @dataclass(frozen=True, eq=False)
 class MarketDraws:
-    """The market price, floor, event rates and features of every step in a run.
+    """The time, market price, floor, event rates and features of every request.
 
-    Each array has shape ``(episodes, steps)``.
+    Each array has shape ``(days, requests_per_day)``.
 
     Parameters
     ----------
+    time : numpy.ndarray
+        The second of the day at which the request arrives, in [0, 86400).
     market_price : numpy.ndarray
         The highest bid from outside the bidders.
     floor : numpy.ndarray
@@ -108,18 +111,19 @@ class MarketDraws:
     cvr : numpy.ndarray
         The chance a click converts.
     features : FeatureCodes
-        Each feature's value per step, as a code; empty without `Features`.
+        Each feature's value per request, as a code; empty without `Features`.
 
     Examples
     --------
     >>> import numpy as np
     >>> import bidlab as bl
     >>> market = bl.Market(market_price=0.5)
-    >>> draws = market.draw(np.random.default_rng(0), steps=2, episodes=2)
-    >>> draws.market_price.tolist()
-    [[0.5, 0.5], [0.5, 0.5]]
+    >>> draws = market.draw(np.random.default_rng(0), requests_per_day=2, days=2)
+    >>> draws.market_price.tolist(), draws.time.tolist()
+    ([[0.5, 0.5], [0.5, 0.5]], [[0.0, 43200.0], [0.0, 43200.0]])
     """
 
+    time: npt.NDArray[np.float64]
     market_price: npt.NDArray[np.float64]
     floor: npt.NDArray[np.float64]
     ctr: npt.NDArray[np.float64]
@@ -127,7 +131,7 @@ class MarketDraws:
     features: FeatureCodes
 
     def cost(self, value: float) -> npt.NDArray[np.float64]:
-        """Return what winning every impression worth ``value`` costs, per episode.
+        """Return what winning every impression worth ``value`` costs, per day.
 
         Alone against the market, a bid of ``value`` wins where it is at or
         above the floor and above the market price, and a second-price
@@ -142,7 +146,7 @@ class MarketDraws:
         Returns
         -------
         numpy.ndarray
-            Shape ``(episodes,)``: each episode's sum of the price of every
+            Shape ``(days,)``: each day's sum of the price of every
             impression worth ``value``.
 
         Examples
@@ -150,7 +154,7 @@ class MarketDraws:
         >>> import numpy as np
         >>> import bidlab as bl
         >>> market = bl.Market(market_price=0.5, floor=0.1)
-        >>> draws = market.draw(np.random.default_rng(0), steps=4, episodes=2)
+        >>> draws = market.draw(np.random.default_rng(0), requests_per_day=4, days=2)
         >>> draws.cost(1.0).tolist(), draws.cost(0.5).tolist()
         ([2.0, 2.0], [0.0, 0.0])
         """
@@ -163,8 +167,8 @@ class MarketDraws:
 class Market:
     """The market price, the floor and the event rates of each auction.
 
-    Each setting is a number, the same at every step, or a pattern from
-    `bidlab.patterns`, drawn once per step, or a `Lift` of either, which the
+    Each setting is a number, the same for every request, or a pattern from
+    `bidlab.patterns`, drawn once per request, or a `Lift` of either, which the
     request's features scale. A value below 0 counts as 0, and a rate above
     1 counts as 1.
 
@@ -181,8 +185,9 @@ class Market:
     cvr : float, Pattern or Lift, optional
         The chance a click converts, in [0, 1].
     features : Features, optional
-        The features each request shows bidders. None, the default, means
-        no features.
+        The features each request shows bidders; its ``hour_bucket`` sets
+        how requests spread over the day. None, the default, means no
+        features and requests spread evenly.
 
     Raises
     ------
@@ -200,11 +205,12 @@ class Market:
     ...     market_price=bl.patterns.LogNormal(math.log(0.5), 0.3),
     ...     floor=0.1,
     ... )
-    >>> draws = market.draw(np.random.default_rng(0), steps=3)
+    >>> draws = market.draw(np.random.default_rng(0), requests_per_day=3)
     >>> draws.floor.tolist()
     [[0.1, 0.1, 0.1]]
     >>> clicks = bl.Market(market_price=0.0, ctr=bl.patterns.Beta(1, 19))
-    >>> round(float(clicks.draw(np.random.default_rng(0), steps=10_000).ctr.mean()), 2)
+    >>> draws = clicks.draw(np.random.default_rng(0), requests_per_day=10_000)
+    >>> round(float(draws.ctr.mean()), 2)
     0.05
     """
 
@@ -236,34 +242,42 @@ class Market:
                 object.__setattr__(self, name, float(source))
 
     def draw(
-        self, rng: np.random.Generator, steps: int, episodes: int = 1
+        self, rng: np.random.Generator, requests_per_day: int, days: int = 1
     ) -> MarketDraws:
-        """Draw the market price, floor and event rates of every step in a run.
+        """Draw the time, market price, floor and event rates of every request.
 
         Parameters
         ----------
         rng : numpy.random.Generator
             The run's market stream.
-        steps : int
-            Number of auctions in one episode.
-        episodes : int, optional
-            Number of episodes in the run.
+        requests_per_day : int
+            Number of requests in one day.
+        days : int, optional
+            Number of days in the run.
 
         Returns
         -------
         MarketDraws
-            One market price, floor, CTR, CVR and value of each feature per
-            step of each episode.
+            One time, market price, floor, CTR, CVR and value of each feature
+            per request of each day.
 
         Raises
         ------
         ValueError
             If a pattern returns the wrong shape or a non-finite value.
         """
+        shape = (days, requests_per_day)
+        count = days * requests_per_day
         *streams, feature_stream = rng.spawn(len(_LIMITS) + 1)
-        count = episodes * steps
-        names = self.features.values if self.features else {}
-        codes = self.features.draw(feature_stream, count) if self.features else {}
+        if self.features is None:
+            time = request_times(requests_per_day)
+            names: Mapping[str, tuple[str, ...]] = {}
+            codes = {}
+        else:
+            time = self.features.times(requests_per_day)
+            names = self.features.values
+            codes = self.features.draw(feature_stream, requests_per_day, days)
+
         drawn: dict[str, npt.NDArray[np.float64]] = {}
         for (name, limit), stream in zip(_LIMITS.items(), streams, strict=True):
             setting = getattr(self, name)
@@ -278,17 +292,16 @@ class Market:
             else:
                 values = np.full(count, source, dtype=float)
 
+            values = values.reshape(shape)
             if isinstance(setting, Lift):
                 for feature, by_value in setting.multipliers.items():
                     lookup = [by_value.get(value, 1.0) for value in names[feature]]
                     values = values * np.array(lookup)[codes[feature]]
 
-            drawn[name] = np.clip(values, 0.0, limit).reshape(episodes, steps)
+            drawn[name] = np.clip(values, 0.0, limit)
 
         return MarketDraws(
+            time=np.tile(time, (days, 1)),
             **drawn,
-            features=FeatureCodes(
-                {name: code.reshape(episodes, steps) for name, code in codes.items()},
-                names,
-            ),
+            features=FeatureCodes(codes, names),
         )

@@ -15,7 +15,7 @@ market = bl.Market(market_price=bl.patterns.LogNormal(math.log(0.7), 0.3))
 
 def surplus(bidder: bl.Bidder) -> float:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
-    log = bl.run(market, [campaign], "first", steps=1000, seed=0)
+    log = bl.run(market, [campaign], "first", requests_per_day=1000, seed=0)
     wins = log.winner == 0
     return float((VALUE - log.price[wins]).sum())
 

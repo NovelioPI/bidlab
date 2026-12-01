@@ -27,31 +27,33 @@ campaigns = [
     bl.Campaign(bl.Truthful(), value=1.0),
     bl.Campaign(bl.Shade(factor=0.8), value=1.0),
 ]
-log = bl.run(market, campaigns, "first", steps=1000, seed=0)
+log = bl.run(market, campaigns, "first", requests_per_day=1000, seed=0)
 print((log.winner == 0).sum(), "wins for the truthful campaign")
 ```
 
-## How one step works
+## How one request works
 
-A run is `episodes` days of `steps` auctions each. Before the first step, the market draws every step's market price, floor, click rate `ctr`, conversion rate `cvr` and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`.
+A run is `days` days of `requests_per_day` requests each, and each request is one auction. A DSP that gets 10 requests per second gets `requests_per_day=10 * 86_400`.
+
+Before the first request, the market draws every request's time, market price, floor, click rate `ctr`, conversion rate `cvr` and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`. Requests spread evenly over the day, or by the [hour buckets](#hour-buckets).
 
 Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its value that day. Bidders keep what they learned from one day to the next.
 
-1. Each bidder's `bid` gets a `Request`: `steps_left` in the day, the floor, the request's `features`, its campaign's value and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them.
+1. Each bidder's `bid` gets a `Request`: its `time` as a `bl.Time` (`time.day`, `time.hour`, `time.now_s`, the seconds since midnight), `requests_left` in the day, the floor, the request's `features`, its campaign's value and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them.
 2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor, or above its budget left, counts as 0.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
 4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
 5. Each bidder's `update` gets its own `Result`: its bid, whether it won, the price it paid, and whether it got a click and a conversion. A loser never sees the winning price.
 
-`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the episode as its first axis, such as `log.winner[episode, step]`.
+`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, and `log.time` holds each request's second of the day.
 
 ## Campaigns
 
 `bl.Campaign(bidder, value, budget=None, budget_fraction=1.0, min_bid=0.0, max_bid=None)` holds what a bidder works for. The value and the budget belong to the campaign, not the bidder.
 
-| `budget` | Budget per episode |
+| `budget` | Budget per day |
 |---|---|
-| None, the default | `budget_fraction` × the cost of winning every impression worth `value`, from that episode's market draws |
+| None, the default | `budget_fraction` × the cost of winning every impression worth `value`, from that day's market draws |
 | A number >= 0 | That number |
 | `math.inf` | No budget |
 
@@ -70,10 +72,29 @@ market = bl.Market(
         zone={"news": 0.5, "games": 0.3, "video": 0.2},
     ),
 )
-log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", steps=100)
+log = bl.run(
+    market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", requests_per_day=100
+)
 ```
 
-Here a mobile video request has a CTR of 0.02 × 1.5 × 1.2 = 0.036. `log.features["zone"]` holds each step's zone as a code, `log.features.decode("zone")` gives the zone names, and `log.features.info()` prints which code is which value.
+Here a mobile video request has a CTR of 0.02 × 1.5 × 1.2 = 0.036. `log.features["zone"]` holds each request's zone as a code, `log.features.decode("zone")` gives the zone names, and `log.features.info()` prints which code is which value.
+
+### Hour buckets
+
+`hour_bucket`, a predefined feature of `bl.Features` that defaults to None, splits the day into equal buckets of hours. Its shares set how the day's requests spread over them. Its count must divide 24. A request's bucket comes from its time, not from a draw, and it works with `Lift` like any other feature.
+
+```python
+market = bl.Market(
+    market_price=bl.Lift(0.5, hour_bucket={"18-24": 1.5}),
+    features=bl.Features(hour_bucket=[0.1, 0.2, 0.3, 0.4]),
+)
+log = bl.run(
+    market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", requests_per_day=1000
+)
+log.features.info()
+```
+
+Here 40% of the requests arrive between 18:00 and 24:00, at 1.5 times the market price. Every day has the same request times.
 
 ## Write a bidder
 
@@ -88,7 +109,9 @@ class FlatBid(bl.Bidder):
         return max(self.amount, request.floor)
 
 
-log = bl.run(market, [bl.Campaign(FlatBid(0.5), value=1.0)], "second", steps=100)
+log = bl.run(
+    market, [bl.Campaign(FlatBid(0.5), value=1.0)], "second", requests_per_day=100
+)
 ```
 
 ## Examples

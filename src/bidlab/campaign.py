@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 from bidlab.bidders import Bidder, Oracle, Request
 from bidlab.checks import is_nonnegative
+from bidlab.clock import Time
 from bidlab.market import MarketDraws
 
 # An auto budget is summed at once and spent one price at a time, so the two
@@ -16,7 +17,7 @@ _BUDGET_ROUNDING = 1e-9
 
 @dataclass(eq=False)
 class Campaign:
-    """A bidder, the value of one impression to it, and its budget per episode.
+    """A bidder, the value of one impression to it, and its budget per day.
 
     The budget caps bids: a bid above the budget left counts as no bid, so a
     campaign never pays more than it has. `run` sets and spends
@@ -30,7 +31,7 @@ class Campaign:
     value : float
         The value of one impression, >= 0. Each `Request` carries it.
     budget : float, optional
-        The most the campaign can spend in one episode, >= 0, or ``math.inf`` for
+        The most the campaign can spend in one day, >= 0, or ``math.inf`` for
         no budget. None, the default, sizes it from the run's market draws:
         ``budget_fraction`` × `MarketDraws.cost` of ``value``.
     budget_fraction : float, optional
@@ -60,7 +61,7 @@ class Campaign:
     >>> import numpy as np
     >>> import bidlab as bl
     >>> market = bl.Market(market_price=0.5, floor=0.1)
-    >>> draws = market.draw(np.random.default_rng(0), steps=4)
+    >>> draws = market.draw(np.random.default_rng(0), requests_per_day=4)
     >>> half = bl.Campaign(bl.Truthful(), value=1.0, budget_fraction=0.5)
     >>> half.start(draws)
     >>> half.budget_left
@@ -111,20 +112,20 @@ class Campaign:
 
         self.budget = float(self.budget)
 
-    def start(self, draws: MarketDraws, episode: int = 0) -> None:
-        """Set the budget left at the start of an episode.
+    def start(self, draws: MarketDraws, day: int = 0) -> None:
+        """Set the budget left at the start of a day.
 
         Parameters
         ----------
         draws : MarketDraws
             The run's market draws, which size a None budget.
-        episode : int, optional
-            The episode that starts; a None budget is sized from its draws.
+        day : int, optional
+            The day that starts; a None budget is sized from its draws.
         """
         if self.budget is not None:
             self.budget_left = self.budget
         else:
-            cost = float(draws.cost(self.value)[episode])
+            cost = float(draws.cost(self.value)[day])
             self.budget_left = self.budget_fraction * cost
 
     def bid(
@@ -132,7 +133,8 @@ class Campaign:
         floor: float,
         oracle: Oracle,
         *,
-        steps_left: int = 1,
+        requests_left: int = 1,
+        time: Time = Time(day=0, now_s=0.0),
         features: Mapping[str, str] = MappingProxyType({}),
     ) -> float:
         """Return the campaign's bid for one auction.
@@ -143,8 +145,10 @@ class Campaign:
             The market's floor for this auction.
         oracle : Oracle
             The impression's true event rates and market price.
-        steps_left : int, optional
-            Auctions left in the episode, this one included.
+        requests_left : int, optional
+            Requests left in the day, this one included.
+        time : Time, optional
+            When the request arrives.
         features : Mapping[str, str], optional
             The request's value of each market feature.
 
@@ -176,7 +180,8 @@ class Campaign:
         request = Request(
             floor,
             self.value,
-            steps_left=steps_left,
+            requests_left=requests_left,
+            time=time,
             budget_left=self.budget_left,
             oracle=oracle,
             features=features,

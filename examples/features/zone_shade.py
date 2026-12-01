@@ -14,7 +14,7 @@ import numpy as np
 import bidlab as bl
 
 VALUE = 1.0
-STEPS = 5000
+REQUESTS_PER_DAY = 5000
 TUNE_SEEDS = range(5)
 TEST_SEEDS = range(5, 10)
 FACTORS = [round(0.5 + 0.05 * i, 2) for i in range(11)]
@@ -40,7 +40,9 @@ def surplus_by_zone(factors: dict[str, float], seeds: range) -> dict[str, float]
     total = dict.fromkeys(ZONES, 0.0)
     for seed in seeds:
         campaign = bl.Campaign(ZoneShade(factors), value=VALUE, budget=math.inf)
-        log = bl.run(market, [campaign], "first", steps=STEPS, seed=seed)
+        log = bl.run(
+            market, [campaign], "first", requests_per_day=REQUESTS_PER_DAY, seed=seed
+        )
         zone = log.features.decode("zone")
         kept = np.where(log.winner == 0, VALUE - log.price, 0.0)
         for name in ZONES:

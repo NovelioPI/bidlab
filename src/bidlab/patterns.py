@@ -53,7 +53,7 @@ class Pattern(ABC):
         """Return ``count`` independent values drawn from ``rng``.
 
         The market draws a whole run's values in one call, since one call per
-        step is up to 300 times slower. Draw only from ``rng``, so runs repeat
+        request is up to 300 times slower. Draw only from ``rng``, so runs repeat
         with their seed.
 
         Parameters

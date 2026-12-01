@@ -30,7 +30,7 @@ class Probe(bl.Bidder):
 
 def surplus(bidder: bl.Bidder) -> float:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
-    log = bl.run(market, [campaign], "first", steps=5000, seed=0)
+    log = bl.run(market, [campaign], "first", requests_per_day=5000, seed=0)
     wins = log.winner == 0
     return float((VALUE - log.price[wins]).sum())
 

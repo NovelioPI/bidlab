@@ -12,21 +12,24 @@ import math
 import bidlab as bl
 
 VALUE = 1.0
-STEPS = 5000
+REQUESTS_PER_DAY = 5000
+SECONDS_PER_HOUR = 3600
 
 market = bl.Market(market_price=bl.patterns.LogNormal(math.log(0.5), 0.4))
 
 wins = {}
 for name, bidder in [("truthful", bl.Truthful()), ("shaded", bl.Shade(factor=0.5))]:
     campaign = bl.Campaign(bidder, value=VALUE, budget_fraction=0.5)
-    log = bl.run(market, [campaign], "second", steps=STEPS, seed=0)
-    # One episode: its row of the log.
+    log = bl.run(
+        market, [campaign], "second", requests_per_day=REQUESTS_PER_DAY, seed=0
+    )
+    # One day: its row of the log.
     won = log.winner[0] == 0
     wins[name] = int(won.sum())
-    last = int(won.nonzero()[0].max())
+    last = log.time[0, won].max() / SECONDS_PER_HOUR
     print(
         f"{name:>8}: {wins[name]} wins, spend {log.price.sum():.1f} of "
-        f"{log.budget[0, 0]:.1f}, last win at step {last}"
+        f"{log.budget[0, 0]:.1f}, last win at hour {last:.1f}"
     )
 
 answer = "yes" if wins["shaded"] > wins["truthful"] else "no"

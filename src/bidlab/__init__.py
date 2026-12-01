@@ -7,6 +7,7 @@ from bidlab import patterns
 from bidlab.auctions import NO_WINNER, Auction
 from bidlab.bidders import Bidder, Oracle, Request, Result, Shade, Truthful
 from bidlab.campaign import Campaign
+from bidlab.clock import Time
 from bidlab.features import Features
 from bidlab.market import Lift, Market, MarketDraws
 from bidlab.seeding import set_seed
@@ -26,6 +27,7 @@ __all__ = [
     "Result",
     "RunLog",
     "Shade",
+    "Time",
     "Truthful",
     "patterns",
     "run",

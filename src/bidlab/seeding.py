@@ -42,7 +42,7 @@ def set_seed(seed: int) -> None:
     True
     >>> market = bl.Market(market_price=0.0)
     >>> campaign = bl.Campaign(bl.Truthful(), value=1.0)
-    >>> bl.run(market, [campaign], "first", steps=1).seed
+    >>> bl.run(market, [campaign], "first", requests_per_day=1).seed
     0
     """
     global _global_seed

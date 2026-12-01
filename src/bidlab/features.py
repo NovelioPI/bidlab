@@ -7,16 +7,19 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.checks import is_nonnegative
+from bidlab.clock import SECONDS_PER_DAY, request_times
 
 # Shares are often typed as decimals, such as 0.7 and 0.3, whose float sum
 # misses 1 in the last digits.
 _SHARE_ROUNDING = 1e-9
+_HOURS_PER_DAY = 24
+_HOUR_BUCKET = "hour_bucket"
 
 type Shares = Mapping[str, float] | int | Sequence[float]
 
 
 class Features:
-    """The category features of each request, drawn once per step.
+    """The category features of each request.
 
     Each feature has a fixed list of values, and each request gets one value
     of each feature, drawn by the values' shares. Every bidder sees the same
@@ -25,6 +28,14 @@ class Features:
 
     Parameters
     ----------
+    hour_bucket : int or Sequence[float], optional
+        A predefined feature that splits the day into equal buckets of hours,
+        named such as ``"18-24"``: an int n for n buckets with equal shares,
+        or a list of shares. Its shares set how each day's requests spread
+        over the buckets, and its count must divide 24. A request's bucket
+        comes from its time, not from a draw, and it comes last in
+        ``values``. None, the default, means no hour buckets and requests
+        spread evenly over the day.
     **shares : Mapping[str, float], int or Sequence[float]
         One feature per keyword, in one of three forms:
 
@@ -42,9 +53,11 @@ class Features:
     ------
     ValueError
         If there is no feature, a count is < 1, a share is not a finite
-        number >= 0, the shares do not sum to 1, or two values are the same.
+        number >= 0, the shares do not sum to 1, two values are the same, or
+        the number of hour buckets does not divide 24.
     TypeError
-        If a feature has none of the three forms.
+        If a feature has none of the three forms, or ``hour_bucket`` is a
+        dict.
 
     Examples
     --------
@@ -52,96 +65,108 @@ class Features:
     >>> features = bl.Features(device={"mobile": 0.7, "desktop": 0.3}, zone=2)
     >>> features.values["zone"]
     ('zone_1', 'zone_2')
+    >>> bl.Features(hour_bucket=[0.1, 0.2, 0.3, 0.4]).values["hour_bucket"]
+    ('00-06', '06-12', '12-18', '18-24')
     """
 
-    def __init__(self, **shares: Shares) -> None:
-        if not shares:
+    def __init__(
+        self, *, hour_bucket: int | Sequence[float] | None = None, **shares: Shares
+    ) -> None:
+        if hour_bucket is None and not shares:
             raise ValueError("Features needs at least one feature")
 
         values: dict[str, tuple[str, ...]] = {}
         self._shares: dict[str, npt.NDArray[np.float64]] = {}
         for name, spec in shares.items():
-            if isinstance(spec, Mapping):
-                names = tuple(str(value) for value in spec)
-                numbers = list(spec.values())
-            elif isinstance(spec, int) and not isinstance(spec, bool):
-                if spec < 1:
-                    raise ValueError(
-                        f"feature {name!r}: count must be >= 1, got {spec}"
-                    )
-
-                names = tuple(f"{name}_{i}" for i in range(1, spec + 1))
-                numbers = [1.0 / spec] * spec
-            elif isinstance(spec, Sequence) and not isinstance(spec, str):
-                names = tuple(f"{name}_{i}" for i in range(1, len(spec) + 1))
-                numbers = list(spec)
-            else:
-                raise TypeError(
-                    f"feature {name!r} must be a dict of shares, an int or a list "
-                    f"of shares, got {type(spec).__name__}"
-                )
-
-            if not numbers or not all(is_nonnegative(share) for share in numbers):
-                raise ValueError(
-                    f"feature {name!r}: shares must be finite numbers >= 0, "
-                    f"got {numbers}"
-                )
-
-            if abs(sum(numbers) - 1.0) > _SHARE_ROUNDING:
-                raise ValueError(
-                    f"feature {name!r}: shares must sum to 1, got {sum(numbers)}"
-                )
-
-            if len(set(names)) != len(names):
-                raise ValueError(f"feature {name!r}: values must differ, got {names}")
-
-            values[name] = names
+            values[name], numbers = _parse(name, spec)
             self._shares[name] = np.array(numbers, dtype=float)
+
+        self._hour_shares: npt.NDArray[np.float64] | None = None
+        if hour_bucket is not None:
+            if isinstance(hour_bucket, Mapping):
+                raise TypeError("hour_bucket must be an int or a list of shares")
+
+            _, numbers = _parse(_HOUR_BUCKET, hour_bucket)
+            values[_HOUR_BUCKET] = _hour_names(len(numbers))
+            self._hour_shares = np.array(numbers, dtype=float)
 
         self.values: Mapping[str, tuple[str, ...]] = MappingProxyType(values)
 
+    def times(self, requests_per_day: int) -> npt.NDArray[np.float64]:
+        """Return the second of the day at which each request arrives.
+
+        Parameters
+        ----------
+        requests_per_day : int
+            Number of requests in one day.
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape ``(requests_per_day,)``: spread by the ``hour_bucket``
+            shares, or evenly without ``hour_bucket``.
+
+        Examples
+        --------
+        >>> import bidlab as bl
+        >>> bl.Features(hour_bucket=[0.0, 1.0]).times(2).tolist()
+        [43200.0, 64800.0]
+        """
+        if self._hour_shares is None:
+            return request_times(requests_per_day)
+
+        return request_times(requests_per_day, self._hour_shares.tolist())
+
     def draw(
-        self, rng: np.random.Generator, count: int
+        self, rng: np.random.Generator, requests_per_day: int, days: int = 1
     ) -> dict[str, npt.NDArray[np.integer]]:
-        """Draw ``count`` requests' values of each feature.
+        """Draw each request's value of each feature, for every day of a run.
 
         Parameters
         ----------
         rng : numpy.random.Generator
             The run's feature stream.
-        count : int
-            Number of requests.
+        requests_per_day : int
+            Number of requests in one day.
+        days : int, optional
+            Number of days in the run.
 
         Returns
         -------
         dict of str to numpy.ndarray
-            Each feature's values as codes: the index of the value in
-            ``values[name]``.
+            Each feature's values as codes of shape ``(days,
+            requests_per_day)``: the index of the value in ``values[name]``.
 
         Examples
         --------
         >>> import numpy as np
         >>> import bidlab as bl
-        >>> features = bl.Features(device={"mobile": 1.0, "desktop": 0.0})
-        >>> features.draw(np.random.default_rng(0), 3)["device"].tolist()
-        [0, 0, 0]
+        >>> features = bl.Features(device={"mobile": 1.0, "desktop": 0.0}, hour_bucket=2)
+        >>> codes = features.draw(np.random.default_rng(0), requests_per_day=4)
+        >>> codes["device"].tolist(), codes["hour_bucket"].tolist()
+        ([[0, 0, 0, 0]], [[0, 0, 1, 1]])
         """
-        # Each feature has its own stream, so adding one moves no other.
-        streams = rng.spawn(len(self.values))
+        # Each drawn feature has its own stream, so adding one moves no other.
+        streams = rng.spawn(len(self._shares))
         codes: dict[str, npt.NDArray[np.integer]] = {}
         for (name, shares), stream in zip(self._shares.items(), streams, strict=True):
-            # The smallest integer type, since a long run holds one code per step.
-            dtype = np.min_scalar_type(len(shares) - 1)
-            codes[name] = stream.choice(len(shares), size=count, p=shares).astype(dtype)
+            drawn = stream.choice(len(shares), size=days * requests_per_day, p=shares)
+            codes[name] = _smallest(drawn, len(shares)).reshape(days, requests_per_day)
+
+        if self._hour_shares is not None:
+            count = len(self._hour_shares)
+            width = SECONDS_PER_DAY / count
+            bucket = np.minimum(self.times(requests_per_day) // width, count - 1)
+            codes[_HOUR_BUCKET] = np.tile(_smallest(bucket, count), (days, 1))
 
         return codes
 
 
 class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
-    """Each feature's value at every step, as a code: a mapping of name → array.
+    """Each feature's value at every request, as a code: a mapping of name → array.
 
-    ``codes["zone"]`` is an array of shape ``(episodes, steps)``; each entry
-    is the index of the step's value among the feature's values. `decode`
+    ``codes["zone"]`` is an array of shape ``(days, requests_per_day)``; each
+    entry is the index of the request's value among the feature's values. `decode`
     gives the value names, and `info` prints which code is which value.
 
     Parameters
@@ -162,7 +187,7 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
     >>> market = bl.Market(
     ...     market_price=0.0, features=bl.Features(device={"mobile": 1.0, "desktop": 0.0})
     ... )
-    >>> log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", steps=2)
+    >>> log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", requests_per_day=2)
     >>> log.features["device"].tolist()
     [[0, 0]]
     >>> log.features.decode("device").tolist()
@@ -203,7 +228,7 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
         return f"FeatureCodes({list(self._codes)})"
 
     def decode(self, name: str) -> npt.NDArray[np.str_]:
-        """Return a feature's value names at every step.
+        """Return a feature's value names at every request.
 
         Parameters
         ----------
@@ -225,15 +250,15 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
         """
         return np.array(self._values[name])[self._codes[name]]
 
-    def at(self, episode: int, step: int) -> Mapping[str, str]:
-        """Return each feature's value name at one step.
+    def at(self, day: int, request: int) -> Mapping[str, str]:
+        """Return each feature's value name at one request.
 
         Parameters
         ----------
-        episode : int
-            The episode.
-        step : int
-            The step in that episode.
+        day : int
+            The day.
+        request : int
+            The request's index in that day.
 
         Returns
         -------
@@ -250,7 +275,7 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
         """
         return MappingProxyType(
             {
-                name: self._values[name][code[episode, step]]
+                name: self._values[name][code[day, request]]
                 for name, code in self._codes.items()
             }
         )
@@ -274,3 +299,53 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
         for name, values in self._values.items():
             codes = ", ".join(f"{code}={value}" for code, value in enumerate(values))
             print(f"{name:<{width}}  {codes}")
+
+
+def _parse(name: str, spec: Shares) -> tuple[tuple[str, ...], list[float]]:
+    if isinstance(spec, Mapping):
+        names = tuple(str(value) for value in spec)
+        numbers = list(spec.values())
+    elif isinstance(spec, int) and not isinstance(spec, bool):
+        if spec < 1:
+            raise ValueError(f"feature {name!r}: count must be >= 1, got {spec}")
+
+        names = tuple(f"{name}_{i}" for i in range(1, spec + 1))
+        numbers = [1.0 / spec] * spec
+    elif isinstance(spec, Sequence) and not isinstance(spec, str):
+        names = tuple(f"{name}_{i}" for i in range(1, len(spec) + 1))
+        numbers = list(spec)
+    else:
+        raise TypeError(
+            f"feature {name!r} must be a dict of shares, an int or a list "
+            f"of shares, got {type(spec).__name__}"
+        )
+
+    if not numbers or not all(is_nonnegative(share) for share in numbers):
+        raise ValueError(
+            f"feature {name!r}: shares must be finite numbers >= 0, got {numbers}"
+        )
+
+    if abs(sum(numbers) - 1.0) > _SHARE_ROUNDING:
+        raise ValueError(f"feature {name!r}: shares must sum to 1, got {sum(numbers)}")
+
+    if len(set(names)) != len(names):
+        raise ValueError(f"feature {name!r}: values must differ, got {names}")
+
+    return names, numbers
+
+
+def _hour_names(count: int) -> tuple[str, ...]:
+    if _HOURS_PER_DAY % count:
+        divisors = [n for n in range(1, _HOURS_PER_DAY + 1) if _HOURS_PER_DAY % n == 0]
+        raise ValueError(
+            f"hour_bucket must have a count that divides 24, one of {divisors}, "
+            f"got {count}"
+        )
+
+    width = _HOURS_PER_DAY // count
+    return tuple(f"{i * width:02d}-{(i + 1) * width:02d}" for i in range(count))
+
+
+def _smallest(codes: npt.NDArray[np.number], count: int) -> npt.NDArray[np.integer]:
+    # A long run holds one code per request, so each takes the fewest bytes.
+    return codes.astype(np.min_scalar_type(count - 1))

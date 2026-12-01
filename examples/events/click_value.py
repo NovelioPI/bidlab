@@ -35,7 +35,7 @@ def surplus(bidder: bl.Bidder) -> float:
     total = 0.0
     for seed in SEEDS:
         campaign = bl.Campaign(bidder, value=CLICK_VALUE, budget=math.inf)
-        log = bl.run(market, [campaign], "second", steps=10_000, seed=seed)
+        log = bl.run(market, [campaign], "second", requests_per_day=10_000, seed=seed)
         total += CLICK_VALUE * log.clicked.sum() - log.price.sum()
 
     return total / len(SEEDS)
