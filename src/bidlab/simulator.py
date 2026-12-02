@@ -244,18 +244,16 @@ def run(
             now = start.item(day, request)
             events.deliver(now)
             features = draws.features.at(day, request)
-            for index, campaign in enumerate(campaigns):
-                bids[day, request, index] = campaign.bid(
-                    floor,
-                    oracle,
-                    request=request,
-                    time=time,
-                    features=features,
+            offers = [
+                campaign.bid(
+                    floor, oracle, request=request, time=time, features=features
                 )
-
+                for campaign in campaigns
+            ]
+            bids[day, request] = offers
             won_by, paid = pick_winner(
                 auction,
-                bids[day, request],
+                offers,
                 tie_rng,
                 floor=floor,
                 market_price=market_price,
@@ -270,11 +268,11 @@ def run(
                     conversion_due.item(day, request),
                 )
 
-            for index, campaign in enumerate(campaigns):
+            for index, (campaign, offer) in enumerate(
+                zip(campaigns, offers, strict=True)
+            ):
                 won = index == won_by
-                campaign.bidder.update(
-                    Result(bids.item(day, request, index), won, paid if won else 0.0)
-                )
+                campaign.bidder.update(Result(offer, won, paid if won else 0.0))
 
     # Events of the last auction with no delay; the loop delivers each other one
     # before the next bids, which is right after the updates it follows.

@@ -197,7 +197,8 @@ class Campaign:
         Raises
         ------
         ValueError
-            If the bidder returns a negative or non-finite bid.
+            If the bidder returns a negative or non-finite bid, or `start`
+            has not set up a day with this request.
 
         Examples
         --------
@@ -213,11 +214,18 @@ class Campaign:
         >>> campaign.bid(floor=0.0, oracle=oracle)
         0.4
         """
+        try:
+            oracle_value = self._oracle_values.item(request)
+        except IndexError:
+            raise ValueError(
+                f"request {request} is not in the day; call start(draws, day) first"
+            ) from None
+
         bid = self.bidder.bid(
             Request(
                 floor,
                 self.value,
-                self._oracle_values.item(request),
+                oracle_value,
                 self.goal,
                 requests_left=len(self._oracle_values) - request,
                 time=time,

@@ -68,6 +68,8 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 - `bl.set_seed(seed)` seeds `random` and numpy's global generator, for bidder code that draws from them. `run` never draws from them.
 - `run(seed=None)`, the default, takes the last `set_seed` seed, or fresh entropy when there is none. `RunLog.seed` records the seed used.
+- `run` takes about half the time it did at the CPM change, with the same output for the same seed. `Request` and `Result` are plain `slots=True` dataclasses, not frozen: each bidder gets its own, and a frozen field cost about 70 ns per bid. `Oracle`, `Time` and `Event` stay frozen, so `Time` can still key a dict.
+- `Campaign.bid` before `start` raises ValueError that says to call `start` first.
 
 ## 0.6.0 (2026-11-24)
 

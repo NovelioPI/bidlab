@@ -107,7 +107,9 @@ def cpm_value(
     return value * ctr * cvr * IMPRESSIONS_PER_MILLE
 
 
-@dataclass(frozen=True)
+# Not frozen: a frozen field costs about 70 ns to set, on every bid of every
+# campaign. Each bidder gets its own, so a change cannot reach another.
+@dataclass(slots=True)
 class Request:
     """What a bidder sees before it bids.
 
@@ -168,7 +170,8 @@ class Request:
     features: Mapping[str, str] = MappingProxyType({})
 
 
-@dataclass(frozen=True)
+# Not frozen, for the same reason as Request.
+@dataclass(slots=True)
 class Result:
     """What a bidder learns right after an auction.
 

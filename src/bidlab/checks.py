@@ -20,6 +20,9 @@ def is_nonnegative(value: object) -> TypeGuard[float]:
     bool
         True for a finite number >= 0; False for anything else.
     """
+    if type(value) is float:
+        return 0.0 <= value < math.inf
+
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         return False
 

@@ -1,9 +1,9 @@
 """Single-slot auctions that pick a winner and a price from the bids."""
 
+from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
-import numpy.typing as npt
 
 NO_WINNER = -1
 
@@ -13,7 +13,7 @@ type Auction = Literal["first", "second"]
 
 def pick_winner(
     auction: Auction,
-    bids: npt.NDArray[np.float64],
+    bids: Sequence[float],
     rng: np.random.Generator,
     *,
     floor: float,
@@ -30,7 +30,7 @@ def pick_winner(
     ----------
     auction : {"first", "second"}
         Which price the winner pays.
-    bids : numpy.ndarray
+    bids : Sequence[float]
         One bid per bidder.
     rng : numpy.random.Generator
         Breaks ties between equal highest bids.
@@ -51,20 +51,20 @@ def pick_winner(
     --------
     >>> import numpy as np
     >>> from bidlab.auctions import pick_winner
-    >>> bids = np.array([0.5, 0.3])
+    >>> bids = [0.5, 0.3]
     >>> pick_winner("first", bids, np.random.default_rng(0), floor=0.1, market_price=0.0)
     (0, 0.5)
     >>> pick_winner("second", bids, np.random.default_rng(0), floor=0.1, market_price=0.0)
     (0, 0.3)
     """
-    top = bids.max()
+    top = max(bids)
     if top < floor or top <= market_price:
         return NO_WINNER, 0.0
 
-    tied = np.flatnonzero(bids == top)
-    winner = int(rng.choice(tied)) if tied.size > 1 else int(tied[0])
+    tied = [index for index, bid in enumerate(bids) if bid == top]
+    winner = int(rng.choice(tied)) if len(tied) > 1 else tied[0]
     if auction == "first":
         return winner, float(top)
 
-    second = np.sort(bids)[-2] if bids.size > 1 else floor
+    second = sorted(bids)[-2] if len(bids) > 1 else floor
     return winner, float(max(second, floor, market_price))
