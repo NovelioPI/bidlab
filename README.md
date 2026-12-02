@@ -14,7 +14,7 @@ You write a bidder. bidlab draws the market, runs first- or second-price auction
 pip install bidlab
 ```
 
-bidlab needs Python 3.12 or later and numpy.
+bidlab needs Python 3.12 or later
 
 ## Quickstart
 

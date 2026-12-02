@@ -11,6 +11,7 @@ from typing import cast
 
 import numpy as np
 import numpy.typing as npt
+from tqdm import tqdm
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
 from bidlab.bidders import Bidder, Event, Goal, Result, Stack, log_writers
@@ -42,6 +43,8 @@ _REQUIRED_KEYS = {"format", "seed", "goal", *_ARRAY_FIELDS}
 _FEATURES = "features/"
 _FEATURE_NAMES = "feature_names/"
 _LOGGED = "logged/"
+# Requests per progress bar update; one update per request would slow the loop.
+_PROGRESS_STEP = 1000
 
 
 @dataclass(frozen=True, eq=False)
@@ -261,6 +264,7 @@ def run(
     requests_per_day: int,
     days: int = 1,
     seed: int | None = None,
+    progress: bool = False,
 ) -> RunLog:
     """Run ``days`` × ``requests_per_day`` auctions between the campaigns and the market.
 
@@ -311,6 +315,9 @@ def run(
         seed used, so any run can be repeated. The campaigns never change
         the market's draws or the events, so runs of different campaigns
         with one seed see the same requests.
+    progress : bool, optional
+        Show a tqdm progress bar of the requests run so far. Off by default, so
+        a loop over many runs prints nothing.
 
     Returns
     -------
@@ -380,7 +387,15 @@ def run(
 
     events = _Events()
     logged = _Logged((days, requests_per_day, len(campaigns)))
-    with log_writers(_writers(logged, campaigns)):
+    with (
+        log_writers(_writers(logged, campaigns)),
+        tqdm(
+            total=days * requests_per_day,
+            unit="request",
+            unit_scale=True,
+            disable=not progress,
+        ) as bar,
+    ):
         for day in range(days):
             for index, campaign in enumerate(campaigns):
                 campaign.start(draws, day)
@@ -432,6 +447,11 @@ def run(
                 ):
                     won = index == won_by
                     campaign.bidder.update(Result(offer, won, paid if won else 0.0))
+
+                if request % _PROGRESS_STEP == _PROGRESS_STEP - 1:
+                    bar.update(_PROGRESS_STEP)
+
+            bar.update(requests_per_day % _PROGRESS_STEP)
 
         # Events of the last auction with no delay; the loop delivers each other one
         # before the next bids, which is right after the updates it follows.

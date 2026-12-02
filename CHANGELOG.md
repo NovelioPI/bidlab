@@ -10,6 +10,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 - `RunLog.save(path)` writes a log to one compressed `.npz` file, and `RunLog.load(path)` reads it back. The file holds no pickled objects, so loading it runs no code.
 - `FeatureCodes.names(feature)` returns a feature's value names in code order.
+- `run(..., progress=True)` shows a tqdm progress bar of the requests run. It is off by default. tqdm is now a dependency.
 
 ## 0.7.0 (2026-12-02)
 
