@@ -27,7 +27,7 @@ Bids and prices are CPM, as in OpenRTB: a won impression costs its price / 1000,
 5. Each bidder's `update` gets its own `Result`: its bid, whether it won, and the price it paid. A loser never sees the winning price.
 6. The winner's click and conversion reach its `on_click` and `on_conversion` once the market's delays pass; with no delay, right after `update`.
 
-`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. The campaigns never change the market's draws or the events, so to compare bidders without them competing, run each in its own campaign, alone, with the same seeds, as [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) does. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, the winning campaign's index or `bl.NO_WINNER` (-1), and `log.time` holds each request's second of the day.
+`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. The campaigns never change the market's draws or the events, so to compare bidders without them competing, run each in its own campaign, alone, with the same seeds, as [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) does. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. `run(..., progress=True)` shows a tqdm progress bar of the requests; it is off by default, so a loop over seeds prints nothing. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, the winning campaign's index or `bl.NO_WINNER` (-1), and `log.time` holds each request's second of the day.
 
 ## Campaigns
 
@@ -211,6 +211,18 @@ print(metrics.surplus.sum(axis=0))
 | `expected_surplus` | The true-rate CPM value of each won impression / 1000, minus `spend` |
 
 `expected_surplus` leaves out the luck of the click and conversion draws. With rare conversions, it shows a gap between two bidders in fewer seeds than `surplus`. A click or conversion due after the last request still counts, as in `log.clicked`. `log.value` and `log.goal` record each campaign's value and goal.
+
+### Save and load a run
+
+`log.save(path)` writes the whole log to one compressed `.npz` file. `bl.RunLog.load(path)` reads it back with every field, the features and the logged values.
+
+```python
+log.save("run.npz")
+log = bl.RunLog.load("run.npz")
+print(bl.metrics(log).surplus.sum(axis=0))
+```
+
+The file holds plain arrays and no pickled objects, so loading one never runs code. `save` writes to `path` as given and adds no suffix.
 
 ## Built-in bidders
 

@@ -5,10 +5,13 @@ import itertools
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
+from tqdm import tqdm
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
 from bidlab.bidders import Bidder, Event, Goal, Result, Stack, log_writers
@@ -17,6 +20,31 @@ from bidlab.clock import SECONDS_PER_DAY, Time
 from bidlab.features import FeatureCodes
 from bidlab.market import Market
 from bidlab.seeding import get_seed
+
+# What RunLog.save writes: each array under its field name, the others by prefix.
+_FILE_FORMAT = "bidlab.RunLog/1"
+_ARRAY_FIELDS = (
+    "value",
+    "budget",
+    "bids",
+    "winner",
+    "price",
+    "time",
+    "market_price",
+    "floor",
+    "ctr",
+    "cvr",
+    "click_delay",
+    "conversion_delay",
+    "clicked",
+    "converted",
+)
+_REQUIRED_KEYS = {"format", "seed", "goal", *_ARRAY_FIELDS}
+_FEATURES = "features/"
+_FEATURE_NAMES = "feature_names/"
+_LOGGED = "logged/"
+# Requests per progress bar update; one update per request would slow the loop.
+_PROGRESS_STEP = 1000
 
 
 @dataclass(frozen=True, eq=False)
@@ -129,6 +157,105 @@ class RunLog:
         ):
             array.flags.writeable = False
 
+    def save(self, path: str | Path) -> None:
+        """Write the log to one compressed numpy file.
+
+        The file is a ``.npz`` archive of plain arrays, with no pickled
+        objects, so `RunLog.load` reads it without running code from it. It
+        is written at ``path`` as given; no suffix is added.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            The file to write.
+
+        Examples
+        --------
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> import bidlab as bl
+        >>> market = bl.Market(market_price=0.5)
+        >>> log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", 4, seed=7)
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     log.save(Path(folder) / "run.npz")
+        ...     loaded = bl.RunLog.load(Path(folder) / "run.npz")
+        >>> loaded.seed, loaded.price.tolist() == log.price.tolist()
+        (7, True)
+        """
+        arrays = {name: getattr(self, name) for name in _ARRAY_FIELDS}
+        arrays["format"] = np.array(_FILE_FORMAT)
+        # A seed from fresh entropy has 128 bits, more than an int64 holds.
+        arrays["seed"] = np.array(str(self.seed))
+        arrays["goal"] = np.array(self.goal, dtype=str)
+        for name in self.features:
+            arrays[f"{_FEATURES}{name}"] = self.features[name]
+            arrays[f"{_FEATURE_NAMES}{name}"] = np.array(
+                self.features.names(name), dtype=str
+            )
+
+        for name, array in self.logged.items():
+            arrays[f"{_LOGGED}{name}"] = array
+
+        with Path(path).open("wb") as file:
+            np.savez_compressed(file, allow_pickle=False, **arrays)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "RunLog":
+        """Read a log that `RunLog.save` wrote.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            The file to read.
+
+        Returns
+        -------
+        RunLog
+            The same log, with read-only arrays.
+
+        Raises
+        ------
+        ValueError
+            If the file is not a log that `RunLog.save` wrote.
+
+        Examples
+        --------
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> import bidlab as bl
+        >>> market = bl.Market(market_price=0.5)
+        >>> log = bl.run(market, [bl.Campaign(bl.Truthful(), value=1.0)], "second", 4, seed=7)
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     log.save(Path(folder) / "run.npz")
+        ...     bl.RunLog.load(Path(folder) / "run.npz").time.tolist()
+        [[0.0, 21600.0, 43200.0, 64800.0]]
+        """
+        loaded = np.load(path, allow_pickle=False)
+        arrays = {}
+        # A .npy file loads as one array, with nothing to close.
+        if isinstance(loaded, np.lib.npyio.NpzFile):
+            with loaded as archive:
+                arrays = {key: archive[key] for key in archive.files}
+
+        if arrays.get("format") != _FILE_FORMAT or not _REQUIRED_KEYS <= arrays.keys():
+            raise ValueError(f"{path} is not a RunLog file written by RunLog.save")
+
+        # The format check above stands for the dtype checks: save wrote these.
+        codes = cast(
+            dict[str, npt.NDArray[np.integer]], _with_prefix(arrays, _FEATURES)
+        )
+        logged = cast(dict[str, npt.NDArray[np.float64]], _with_prefix(arrays, _LOGGED))
+        names = _with_prefix(arrays, _FEATURE_NAMES)
+        return cls(
+            seed=int(arrays["seed"]),
+            goal=cast(tuple[Goal, ...], tuple(str(goal) for goal in arrays["goal"])),
+            features=FeatureCodes(
+                codes, {name: tuple(map(str, names[name])) for name in names}
+            ),
+            logged=MappingProxyType(logged),
+            **{name: arrays[name] for name in _ARRAY_FIELDS},
+        )
+
 
 def run(
     market: Market,
@@ -137,6 +264,7 @@ def run(
     requests_per_day: int,
     days: int = 1,
     seed: int | None = None,
+    progress: bool = False,
 ) -> RunLog:
     """Run ``days`` × ``requests_per_day`` auctions between the campaigns and the market.
 
@@ -187,6 +315,9 @@ def run(
         seed used, so any run can be repeated. The campaigns never change
         the market's draws or the events, so runs of different campaigns
         with one seed see the same requests.
+    progress : bool, optional
+        Show a tqdm progress bar of the requests run so far. Off by default, so
+        a loop over many runs prints nothing.
 
     Returns
     -------
@@ -256,7 +387,15 @@ def run(
 
     events = _Events()
     logged = _Logged((days, requests_per_day, len(campaigns)))
-    with log_writers(_writers(logged, campaigns)):
+    with (
+        log_writers(_writers(logged, campaigns)),
+        tqdm(
+            total=days * requests_per_day,
+            unit="request",
+            unit_scale=True,
+            disable=not progress,
+        ) as bar,
+    ):
         for day in range(days):
             for index, campaign in enumerate(campaigns):
                 campaign.start(draws, day)
@@ -309,6 +448,11 @@ def run(
                     won = index == won_by
                     campaign.bidder.update(Result(offer, won, paid if won else 0.0))
 
+                if request % _PROGRESS_STEP == _PROGRESS_STEP - 1:
+                    bar.update(_PROGRESS_STEP)
+
+            bar.update(requests_per_day % _PROGRESS_STEP)
+
         # Events of the last auction with no delay; the loop delivers each other one
         # before the next bids, which is right after the updates it follows.
         events.deliver(start.item(-1, -1))
@@ -334,6 +478,16 @@ def run(
         draws.features,
         MappingProxyType(logged.arrays),
     )
+
+
+def _with_prefix(
+    arrays: Mapping[str, npt.NDArray[np.generic]], prefix: str
+) -> dict[str, npt.NDArray[np.generic]]:
+    return {
+        key.removeprefix(prefix): array
+        for key, array in arrays.items()
+        if key.startswith(prefix)
+    }
 
 
 class _Events:

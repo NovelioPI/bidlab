@@ -4,6 +4,14 @@ This file lists the changes in each bidlab release, newest first.
 
 bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor version may break the API; each break is listed under **Breaking**.
 
+## 0.7.1 (2026-12-02)
+
+### Added
+
+- `RunLog.save(path)` writes a log to one compressed `.npz` file, and `RunLog.load(path)` reads it back. The file holds no pickled objects, so loading it runs no code.
+- `FeatureCodes.names(feature)` returns a feature's value names in code order.
+- `run(..., progress=True)` shows a tqdm progress bar of the requests run. It is off by default. tqdm is now a dependency.
+
 ## 0.7.0 (2026-12-02)
 
 ### Breaking
@@ -78,7 +86,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `bl.Stack(*layers)` runs bidders in order, like `nn.Sequential`: the value flows through the layers, each `bid` getting what the one before it returned, while the request and the oracle stay the same. The first layer gets the campaign's value per goal event. Every layer gets every `update`, `on_click` and `on_conversion` and can call `self.log`.
 - `bl.AdaptivePacing(step=0.05)` is Balseiro and Gur's adaptive pacing: it bids the value it gets / (1 + μ), capped at the budget left, and moves μ after each auction by `step × (spend / pace − 1)`, where the pace is the day's budget / its requests. μ carries over between days. `examples/bidders/pacing.py` checks it against the best fixed multiplier in hindsight.
 
-### Runs
+### Added
 
 - `bl.set_seed(seed)` seeds `random` and numpy's global generator, for bidder code that draws from them. `run` never draws from them.
 - `run(seed=None)`, the default, takes the last `set_seed` seed, or fresh entropy when there is none. `RunLog.seed` records the seed used.
@@ -107,7 +115,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - Seed-list results and their CSV files have a new `budget` column.
 - Seed-list results have nine new columns after `regret`, so `revenue` and `welfare` move right in a CSV. Code that reads columns by name is not affected.
 
-### Runs
+### Added
 
 - `run(config, seed)` raises `TypeError` for a seed that is neither an int nor an iterable of ints (a bool counts as neither), and `ValueError` for an empty seed list or for `workers > 1` with an int seed.
 - `Callback.on_seed_progress(seed, episode, step)` reports each seed's progress in a seed list, about 20 times per episode and at its last step, in the main process, also with `workers > 1`.
