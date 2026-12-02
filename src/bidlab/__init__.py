@@ -18,7 +18,7 @@ from bidlab.bidders import (
 )
 from bidlab.campaign import Campaign
 from bidlab.clock import Time
-from bidlab.features import Features
+from bidlab.features import FeatureCodes, Features
 from bidlab.market import Lift, Market, MarketDraws
 from bidlab.metrics import Metrics, metrics
 from bidlab.seeding import set_seed
@@ -30,6 +30,7 @@ __all__ = [
     "Bidder",
     "Campaign",
     "Event",
+    "FeatureCodes",
     "Features",
     "Goal",
     "Lift",

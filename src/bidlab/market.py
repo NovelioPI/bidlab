@@ -123,30 +123,43 @@ class Lift:
                 )
 
 
-@dataclass(frozen=True, eq=False)
+# init=False: the arguments take a number or an array, the fields always hold arrays.
+@dataclass(frozen=True, eq=False, init=False)
 class MarketDraws:
     """The time, market price, floor, event rates, delays and features of every request.
 
-    Each array has shape ``(days, requests_per_day)``.
+    Each array has shape ``(days, requests_per_day)``. `Market.draw` returns
+    one; a market that replays logged requests builds its own. Each setting
+    after ``market_price`` takes an array or one number for every request,
+    and defaults as in `Market`.
 
     Parameters
     ----------
-    time : numpy.ndarray
+    time : array_like
         The second of the day at which the request arrives, in [0, 86400).
-    market_price : numpy.ndarray
+    market_price : array_like or float
         The highest bid from outside the bidders, a CPM price.
-    floor : numpy.ndarray
+    floor : array_like or float, optional
         The publisher's floor, a CPM price.
-    ctr : numpy.ndarray
+    ctr : array_like or float, optional
         The chance a won impression is clicked.
-    cvr : numpy.ndarray
+    cvr : array_like or float, optional
         The chance a click converts.
-    click_delay : numpy.ndarray
+    click_delay : array_like or float, optional
         Seconds from the auction until a click reaches the winner.
-    conversion_delay : numpy.ndarray
+    conversion_delay : array_like or float, optional
         Seconds from the click until its conversion reaches the winner.
-    features : FeatureCodes
-        Each feature's value per request, as a code; empty without `Features`.
+    features : FeatureCodes, optional
+        Each feature's value per request, as a code; None, the default, means
+        no features.
+
+    Raises
+    ------
+    ValueError
+        If an array's shape differs from ``time``'s or is not 2-D, a time is
+        outside [0, 86400) or earlier than the request before it in its day,
+        a price, floor or delay is negative or not finite, or a rate is
+        outside [0, 1].
 
     Examples
     --------
@@ -156,6 +169,14 @@ class MarketDraws:
     >>> draws = market.draw(np.random.default_rng(0), requests_per_day=2, days=2)
     >>> draws.market_price.tolist(), draws.time.tolist()
     ([[0.5, 0.5], [0.5, 0.5]], [[0.0, 43200.0], [0.0, 43200.0]])
+
+    Logged requests, with a CTR for all and the other settings left at 0:
+
+    >>> logged = bl.MarketDraws(
+    ...     time=[[3600.0, 7200.0]], market_price=[[0.4, 0.9]], ctr=0.02
+    ... )
+    >>> logged.ctr.tolist(), logged.floor.tolist()
+    ([[0.02, 0.02]], [[0.0, 0.0]])
     """
 
     time: npt.NDArray[np.float64]
@@ -166,6 +187,66 @@ class MarketDraws:
     click_delay: npt.NDArray[np.float64]
     conversion_delay: npt.NDArray[np.float64]
     features: FeatureCodes
+
+    def __init__(
+        self,
+        time: npt.ArrayLike,
+        market_price: npt.ArrayLike,
+        floor: npt.ArrayLike = 0.0,
+        ctr: npt.ArrayLike = 0.0,
+        cvr: npt.ArrayLike = 0.0,
+        click_delay: npt.ArrayLike = 0.0,
+        conversion_delay: npt.ArrayLike = 0.0,
+        features: FeatureCodes | None = None,
+    ) -> None:
+        # Copies, so the caller's arrays stay writable and cannot change the draws.
+        times = np.array(time, dtype=float)
+        if times.ndim != 2:
+            raise ValueError(
+                f"time must have shape (days, requests_per_day), got {times.shape}"
+            )
+
+        if not ((times >= 0) & (times < SECONDS_PER_DAY)).all():
+            raise ValueError(f"time must be in [0, {SECONDS_PER_DAY}) seconds")
+
+        # The run delivers events by time, so a day's requests must be in order.
+        if (np.diff(times, axis=1) < 0).any():
+            raise ValueError("time must not decrease within a day")
+
+        object.__setattr__(self, "time", times)
+        settings = {
+            "market_price": market_price,
+            "floor": floor,
+            "ctr": ctr,
+            "cvr": cvr,
+            "click_delay": click_delay,
+            "conversion_delay": conversion_delay,
+        }
+        for name, limit in _LIMITS.items():
+            array = np.array(settings[name], dtype=float)
+            if array.ndim == 0:
+                array = np.full(times.shape, array)
+
+            if array.shape != times.shape:
+                raise ValueError(
+                    f"{name} has shape {array.shape}, but time has {times.shape}"
+                )
+
+            if not (np.isfinite(array) & (array >= 0) & (array <= limit)).all():
+                bound = ">= 0" if limit == math.inf else f"in [0, {limit:g}]"
+                raise ValueError(f"{name} must be finite and {bound}")
+
+            object.__setattr__(self, name, array)
+
+        codes = FeatureCodes({}, {}) if features is None else features
+        for name, feature in codes.items():
+            if feature.shape != times.shape:
+                raise ValueError(
+                    f"feature {name} has shape {feature.shape}, but time has "
+                    f"{times.shape}"
+                )
+
+        object.__setattr__(self, "features", codes)
 
     def cost(self, value: float | npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Return what winning every impression worth ``value`` costs, per day.
@@ -353,6 +434,10 @@ class Market:
         self, rng: np.random.Generator, requests_per_day: int, days: int = 1
     ) -> MarketDraws:
         """Draw the time, market price, floor, event rates and delays of every request.
+
+        `run` calls it once, before the first auction. To replay logged
+        requests, override it in a subclass and return a `MarketDraws` of
+        the logged values; ``rng`` can pick which rows to use.
 
         The hooks run first, for every period of the run. Then each set of
         equal settings draws its requests at once: from ``rng`` when the run

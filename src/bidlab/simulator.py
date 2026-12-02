@@ -197,7 +197,8 @@ def run(
     ------
     ValueError
         If ``auction`` is not ``"first"`` or ``"second"``, ``campaigns`` is
-        empty, ``requests_per_day`` or ``days`` < 1, ``seed`` < 0, or a bidder
+        empty, ``requests_per_day`` or ``days`` < 1, ``seed`` < 0, the
+        market's ``draw`` returns the wrong shape, or a bidder
         returns a negative or non-finite bid, or a bidder in two campaigns
         calls ``log``.
 
@@ -230,6 +231,12 @@ def run(
     market_seed, tie_seed, event_seed = np.random.SeedSequence(run_seed).spawn(3)
     tie_rng = np.random.default_rng(tie_seed)
     draws = market.draw(np.random.default_rng(market_seed), requests_per_day, days)
+    if draws.time.shape != (days, requests_per_day):
+        raise ValueError(
+            f"market.draw returned shape {draws.time.shape}, but the run needs "
+            f"(days, requests_per_day) = {(days, requests_per_day)}"
+        )
+
     # Drawn before any auction, so a seed gives the same events whoever wins.
     event_draw = np.random.default_rng(event_seed).random((2, days * requests_per_day))
     click_draw, conversion_draw = event_draw.reshape(2, days, requests_per_day)

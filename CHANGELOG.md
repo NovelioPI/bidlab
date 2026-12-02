@@ -9,7 +9,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 ### Breaking
 
 - bidlab is rewritten from a small core. `run(market, campaigns, auction, requests_per_day, days=1, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
-- `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
+- `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed (override `Market.draw` to replay a log); `bl.markets.Features` is now `bl.Features`, with category features only.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they bid from `request.oracle_value`.
 - `Campaign(bidder, value, goal="cpm", budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed; `goal` replaces `event`.
 - Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, `Feedback` with its report `interval` and `report_delay` (click and conversion delays are now market settings), `competing=False` (run each campaign alone with the same seed: the campaigns never change the draws), `self.log` with a dict, name prefixes and `log_state`, callbacks, progress bars, profiling, the old metric functions (`bl.metrics` replaces them), `Results`, seed lists and `workers`.
@@ -48,6 +48,8 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - The hooks run first; then each set of equal settings draws its requests at once, from its own stream in order of first use. A run with one set of settings, such as a market without hooks, draws from the run's market stream as before. `Lift` and `Features` compare by value, so equal settings built inside a hook draw together.
 - `Market` is no longer frozen, so hooks can assign its settings; they are checked after each hook.
 - `pattern * number` returns `bl.patterns.Scaled`, and `Lift * number` scales its base, so `self.market_price *= 1.5` works for a number, a pattern or a `Lift`.
+- To replay logged requests, a subclass overrides `Market.draw` and returns a `MarketDraws` of the logged values. Only `time` and `market_price` are required; the other settings default as in `Market`, and a number sets one for every request. `bl.FeatureCodes` is exported to build its features.
+- `MarketDraws` checks its arrays: one 2-D shape, times in [0, 86400) and in order within a day, finite prices, floors and delays >= 0, and rates in [0, 1]. `run` raises when `draw` returns a shape other than `(days, requests_per_day)`.
 
 ### Late clicks and conversions
 

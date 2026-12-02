@@ -141,6 +141,39 @@ log = bl.run(
 | A market whose hooks never change anything draws as a plain market. | One set of settings draws from the run's stream, as a market without hooks does. |
 | Hooks run before the first auction. | The market is drawn up front, so a hook cannot see bids or wins. |
 
+### Replay logged requests
+
+To test a bidder on your own traffic, override `draw` and return a `bl.MarketDraws` of logged values, one row per request. `run` calls `draw` once, before the first auction, with the run's random stream, so `rng` can sample which rows to use. Each array has shape `(days, requests_per_day)`, and each day's times must be in order. A setting you leave out defaults as in `Market`, and a number sets it for every request.
+
+```python
+import numpy as np
+
+
+class Logged(bl.Market):
+    def __init__(self, prices):
+        super().__init__(market_price=0.0)  # unused: draw returns the log
+        self.prices = np.asarray(prices, dtype=float)
+
+    def draw(self, rng, requests_per_day, days=1):
+        prices = self.prices[: days * requests_per_day].reshape(days, requests_per_day)
+        times = np.linspace(0, 86_400, requests_per_day, endpoint=False)
+        return bl.MarketDraws(
+            time=np.broadcast_to(times, prices.shape), market_price=prices
+        )
+
+
+log = bl.run(
+    Logged([0.3, 0.8, 0.5, 1.2]),
+    [bl.Campaign(bl.Truthful(), value=1.0, budget=math.inf)],
+    "second",
+    requests_per_day=2,
+    days=2,
+)
+print(log.price)  # [[0.3 0.8] [0.5 0. ]]
+```
+
+[markets/replay.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/replay.py) reads a CSV log with features and pCTR, samples each day to one request count, and tunes a shade on it.
+
 ## Late clicks and conversions
 
 `Market(click_delay=0.0, conversion_delay=0.0)` sets how many seconds a click takes to reach the winner after the auction, and a conversion after its click. Each is a number, a pattern or a `Lift`, drawn per request, so conversions can arrive hours or days late. `bl.patterns.Exponential(scale)` is the usual model, with mean `scale`; `LogNormal` gives a longer tail, and `Triangular(left, mode, right)` a bounded one.
@@ -261,6 +294,7 @@ Each script runs on its own, prints its results, and ends with the answer to its
 | [events/late_conversions.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/late_conversions.py) | When conversions arrive about 12 hours late, does counting only clicks a day old keep more surplus than counting every click? |
 | [features/zone_shade.py](https://github.com/NovelioPI/bidlab/blob/main/examples/features/zone_shade.py) | In a first-price auction, does a shade per zone keep more surplus than one shade for every zone? |
 | [markets/evening_market.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/evening_market.py) | In a first-price auction, when the market price rises 1.5 times after 18:00, does a separate evening shade keep more surplus than one shade all day? |
+| [markets/replay.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/replay.py) | On a week of logged traffic, does a shade tuned on the first four days beat a fixed 80% shade on the last three? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |
 | [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) | Run alone on the same 20 seeds, does shading to 75% keep more surplus than shading to 80% on every seed? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |
