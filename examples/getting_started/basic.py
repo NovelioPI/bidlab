@@ -16,9 +16,7 @@ market = bl.Market(market_price=bl.patterns.LogNormal(math.log(0.7), 0.3))
 def surplus(bidder: bl.Bidder) -> float:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
     log = bl.run(market, [campaign], "first", requests_per_day=1000, seed=0)
-    wins = log.winner == 0
-    # Prices are CPM, so one impression's surplus is (value - price) / 1000.
-    return float((VALUE - log.price[wins]).sum()) / 1000
+    return float(bl.metrics(log).surplus.sum())
 
 
 truthful = surplus(bl.Truthful())

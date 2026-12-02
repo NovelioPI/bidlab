@@ -28,7 +28,7 @@ campaigns = [
     bl.Campaign(bl.Shade(factor=0.8), value=1.0),
 ]
 log = bl.run(market, campaigns, "first", requests_per_day=1000, seed=0)
-print((log.winner == 0).sum(), "wins for the truthful campaign")
+print(bl.metrics(log).surplus.sum(axis=0), "surplus per campaign")
 ```
 
 ## How one request works
@@ -176,6 +176,25 @@ log = bl.run(
 ```
 
 Each `bl.Event` holds `auction_time` and `time`, both `bl.Time`. Every request of a run has its own time, so `auction_time` finds the bidder's own record of that win. An event reaches the bidder before the first request at or after its time, so events arrive in time order across days. One due after the last request never arrives, though `log.clicked` and `log.converted` still count it; `log.click_delay` and `log.conversion_delay` record each request's delays.
+
+## Metrics
+
+`bl.metrics(log)` counts what each campaign won, spent and kept. Each field is a read-only array of shape `(days, campaigns)`, in currency or counts.
+
+```python
+metrics = bl.metrics(log)
+print(metrics.surplus.sum(axis=0))
+```
+
+| Field | Meaning |
+|---|---|
+| `wins`, `clicks`, `conversions` | Impressions won, and their clicks and conversions |
+| `spend` | The prices paid / 1000 |
+| `value` | The goal's events × `value`: wins / 1000 for `"cpm"`, clicks for `"cpc"`, conversions for `"cpa"` |
+| `surplus` | `value − spend` |
+| `expected_surplus` | The true-rate CPM value of each won impression / 1000, minus `spend` |
+
+`expected_surplus` leaves out the luck of the click and conversion draws. With rare conversions, it shows a gap between two bidders in fewer seeds than `surplus`. A click or conversion due after the last request still counts, as in `log.clicked`. `log.value` and `log.goal` record each campaign's value and goal.
 
 ## Write a bidder
 

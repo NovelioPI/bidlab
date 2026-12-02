@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
-from bidlab.bidders import Bidder, Event, Oracle, Result
+from bidlab.bidders import Bidder, Event, Goal, Oracle, Result
 from bidlab.campaign import Campaign
 from bidlab.clock import SECONDS_PER_DAY, Time
 from bidlab.features import FeatureCodes
@@ -29,6 +29,10 @@ class RunLog:
     ----------
     seed : int
         The run's seed.
+    value : numpy.ndarray
+        Shape ``(campaigns,)``: each campaign's value of one goal event.
+    goal : tuple of str
+        Each campaign's goal: ``"cpm"``, ``"cpc"`` or ``"cpa"``.
     budget : numpy.ndarray
         Shape ``(days, campaigns)``: each campaign's budget for each day, in
         currency, with a None budget sized from that day's draws.
@@ -80,6 +84,8 @@ class RunLog:
     """
 
     seed: int
+    value: npt.NDArray[np.float64]
+    goal: tuple[Goal, ...]
     budget: npt.NDArray[np.float64]
     bids: npt.NDArray[np.float64]
     winner: npt.NDArray[np.int64]
@@ -97,6 +103,7 @@ class RunLog:
 
     def __post_init__(self) -> None:
         for array in (
+            self.value,
             self.budget,
             self.bids,
             self.winner,
@@ -283,6 +290,8 @@ def run(
     has_winner = winner != NO_WINNER
     return RunLog(
         run_seed,
+        np.array([campaign.value for campaign in campaigns]),
+        tuple(campaign.goal for campaign in campaigns),
         budget,
         bids,
         winner,

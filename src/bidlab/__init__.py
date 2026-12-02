@@ -20,6 +20,7 @@ from bidlab.campaign import Campaign
 from bidlab.clock import Time
 from bidlab.features import Features
 from bidlab.market import Lift, Market, MarketDraws
+from bidlab.metrics import Metrics, metrics
 from bidlab.seeding import set_seed
 from bidlab.simulator import RunLog, run
 
@@ -34,6 +35,7 @@ __all__ = [
     "Lift",
     "Market",
     "MarketDraws",
+    "Metrics",
     "Oracle",
     "Request",
     "Result",
@@ -42,6 +44,7 @@ __all__ = [
     "Time",
     "Truthful",
     "cpm_value",
+    "metrics",
     "patterns",
     "run",
     "set_seed",

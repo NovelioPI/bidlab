@@ -25,9 +25,7 @@ def run_alone(factor: float, seed: int) -> bl.RunLog:
 
 
 def surplus(log: bl.RunLog) -> float:
-    wins = log.winner == 0
-    # Prices are CPM, so one impression's surplus is (value - price) / 1000.
-    return float((VALUE - log.price[wins]).sum()) / 1000
+    return float(bl.metrics(log).surplus.sum())
 
 
 low, high, same_market = [], [], True

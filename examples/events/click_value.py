@@ -31,8 +31,7 @@ def surplus(bidder: bl.Bidder) -> float:
     for seed in SEEDS:
         campaign = bl.Campaign(bidder, value=CLICK_VALUE, goal="cpc", budget=math.inf)
         log = bl.run(market, [campaign], "second", requests_per_day=10_000, seed=seed)
-        # Prices are CPM, so the impressions cost price / 1000 each.
-        total += CLICK_VALUE * log.clicked.sum() - log.price.sum() / 1000
+        total += float(bl.metrics(log).surplus.sum())
 
     return total / len(SEEDS)
 

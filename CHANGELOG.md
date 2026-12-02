@@ -12,7 +12,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they bid from `request.oracle_value`.
 - `Campaign(bidder, value, goal="cpm", budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed; `goal` replaces `event`.
-- Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, `Feedback` with its report `interval` and `report_delay` (click and conversion delays are now market settings), `competing=False` (run each campaign alone with the same seed: the campaigns never change the draws), `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
+- Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, `Feedback` with its report `interval` and `report_delay` (click and conversion delays are now market settings), `competing=False` (run each campaign alone with the same seed: the campaigns never change the draws), `self.log`, callbacks, progress bars, profiling, the old metric functions (`bl.metrics` replaces them), `Results`, seed lists and `workers`.
 - `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
 - numpy is the only dependency; the `pandas` extra is removed.
 - `run` takes the auction as `"first"` or `"second"`. `FirstPrice`, `SecondPrice` and `reserve` are removed; the market's `floor` is the lowest bid that can win.
@@ -63,6 +63,12 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `Campaign(goal="cpm")` sets what `value` counts, as in a DSP campaign: `"cpm"` values 1,000 impressions, `"cpc"` a click and `"cpa"` a conversion, such as a target CPA.
 - `Request.goal` tells the bidder what `request.value` counts, and `Request.oracle_value` is the CPM value with the true rates: `value`, `value × ctr × 1000` or `value × ctr × cvr × 1000`. A campaign computes it for a whole day in one array operation, so a `Request` built by hand passes it. `bl.cpm_value(goal, value, ctr, cvr)` does the same with a bidder's own estimates.
 - `Truthful` bids `request.oracle_value`, and `Shade(factor)` bids `factor` times it. A `budget=None` budget sums each request's `oracle_value`, and `MarketDraws.cost` takes one value per request.
+
+### Metrics
+
+- `bl.metrics(log)` returns `Metrics`: each campaign's `wins`, `clicks`, `conversions`, `spend`, `value`, `surplus` and `expected_surplus` per day, as read-only arrays of shape `(days, campaigns)`. Money is in currency.
+- `value` counts the campaign's goal events: wins / 1000 for `"cpm"`, clicks for `"cpc"` and conversions for `"cpa"`. `expected_surplus` uses the true rates in place of the click and conversion draws.
+- `RunLog.value` and `RunLog.goal` record each campaign's value and goal, so a log holds what a win was worth.
 
 ### Runs
 

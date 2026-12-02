@@ -23,12 +23,10 @@ for name, bidder in [("truthful", bl.Truthful()), ("shaded", bl.Shade(factor=0.5
     log = bl.run(
         market, [campaign], "second", requests_per_day=REQUESTS_PER_DAY, seed=0
     )
-    # One day: its row of the log.
-    won = log.winner[0] == 0
-    wins[name] = int(won.sum())
-    last = log.time[0, won].max() / SECONDS_PER_HOUR
-    # Prices are CPM, so each win spends price / 1000 of the budget.
-    spend = log.price.sum() / 1000
+    metrics = bl.metrics(log)
+    wins[name] = int(metrics.wins.sum())
+    last = log.time[log.winner == 0].max() / SECONDS_PER_HOUR
+    spend = float(metrics.spend.sum())
     print(
         f"{name:>8}: {wins[name]} wins, spend {spend:.4f} of "
         f"{log.budget[0, 0]:.4f}, last win at hour {last:.1f}"

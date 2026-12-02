@@ -10,8 +10,6 @@ budget.
 
 import math
 
-import numpy as np
-
 import bidlab as bl
 
 VALUE = 1.0
@@ -48,8 +46,7 @@ def surplus(day: float, evening: float, seeds: range) -> float:
         log = bl.run(
             market, [campaign], "first", requests_per_day=REQUESTS_PER_DAY, seed=seed
         )
-        # Prices are CPM, so one impression's surplus is (value - price) / 1000.
-        total += float(np.where(log.winner == 0, VALUE - log.price, 0.0).sum()) / 1000
+        total += float(bl.metrics(log).surplus.sum())
 
     return total / len(seeds)
 

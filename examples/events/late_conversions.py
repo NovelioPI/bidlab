@@ -77,8 +77,7 @@ def surplus(mature_after: float) -> tuple[float, float]:
         log = bl.run(
             market, [campaign], "second", requests_per_day=10_000, days=5, seed=seed
         )
-        # Prices are CPM, so the impressions cost price / 1000 each.
-        total += CONVERSION_VALUE * log.converted.sum() - log.price.sum() / 1000
+        total += float(bl.metrics(log).surplus.sum())
         cvr += bidder.cvr
 
     return total / len(SEEDS), cvr / len(SEEDS)
