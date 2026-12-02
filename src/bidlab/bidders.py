@@ -24,6 +24,7 @@ _LOG_WRITERS: ContextVar[Mapping[int, Callable[[str, float], None]]] = ContextVa
 )
 
 Goal = Literal["cpm", "cpc", "cpa"]
+"""What a campaign's ``value`` is worth: 1,000 impressions, a click or a conversion."""
 
 
 # Not frozen: a campaign builds one per bid, and a frozen field costs about

@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 
 NO_WINNER = -1
+"""The winner index of an auction that no campaign won."""
 
 type Auction = Literal["first", "second"]
 """``"first"``: the winner pays its bid. ``"second"``: it pays the next price."""
