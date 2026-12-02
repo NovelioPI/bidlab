@@ -168,7 +168,9 @@ def run(
         Fixes the market's draws, the tie breaks and the events, so a run
         repeats with its seed. None, the default, takes the last `set_seed` seed,
         or fresh entropy when it was never called. `RunLog.seed` records the
-        seed used, so any run can be repeated.
+        seed used, so any run can be repeated. The campaigns never change
+        the market's draws or the events, so runs of different campaigns
+        with one seed see the same requests.
 
     Returns
     -------

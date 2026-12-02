@@ -46,7 +46,7 @@ Bids and prices are CPM, as in OpenRTB: a won impression costs its price / 1000,
 5. Each bidder's `update` gets its own `Result`: its bid, whether it won, and the price it paid. A loser never sees the winning price.
 6. The winner's click and conversion reach its `on_click` and `on_conversion` once the market's delays pass; with no delay, right after `update`.
 
-`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, and `log.time` holds each request's second of the day.
+`run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. The campaigns never change the market's draws or the events, so to compare bidders without them competing, run each in its own campaign, alone, with the same seeds, as [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) does. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, and `log.time` holds each request's second of the day.
 
 ## Campaigns
 
@@ -207,4 +207,5 @@ Each script runs on its own, prints its results, and ends with the answer to its
 | [features/zone_shade.py](https://github.com/NovelioPI/bidlab/blob/main/examples/features/zone_shade.py) | In a first-price auction, does a shade per zone keep more surplus than one shade for every zone? |
 | [markets/evening_market.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/evening_market.py) | In a first-price auction, when the market price rises 1.5 times after 18:00, does a separate evening shade keep more surplus than one shade all day? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |
+| [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) | Run alone on the same 20 seeds, does shading to 75% keep more surplus than shading to 80% on every seed? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |
