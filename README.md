@@ -35,7 +35,7 @@ print((log.winner == 0).sum(), "wins for the truthful campaign")
 
 A run is `days` days of `requests_per_day` requests each, and each request is one auction. A DSP that gets 10 requests per second gets `requests_per_day=10 * 86_400`.
 
-Before the first request, the market draws every request's time, market price, floor, click rate `ctr`, conversion rate `cvr` and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`. Requests spread evenly over the day, or by the [hour buckets](#hour-buckets).
+Before the first request, the market draws every request's time, market price, floor, click rate `ctr`, conversion rate `cvr`, [event delays](#late-clicks-and-conversions) and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`. Requests spread evenly over the day, or by the [hour buckets](#hour-buckets).
 
 Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its value that day. Bidders keep what they learned from one day to the next.
 
@@ -43,7 +43,8 @@ Each day, every campaign's budget left resets. A campaign with `budget=None` get
 2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor, or above its budget left, counts as 0.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
 4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
-5. Each bidder's `update` gets its own `Result`: its bid, whether it won, the price it paid, and whether it got a click and a conversion. A loser never sees the winning price.
+5. Each bidder's `update` gets its own `Result`: its bid, whether it won, and the price it paid. A loser never sees the winning price.
+6. The winner's click and conversion reach its `on_click` and `on_conversion` once the market's delays pass; with no delay, right after `update`.
 
 `run` changes the campaigns it gets (their budget left and their bidders' state), so build fresh campaigns, or deep-copy them, for each run. The seed fixes the market's draws, the tie breaks and the events. Without one, a run takes the last `bl.set_seed` seed, or a fresh one; `log.seed` records it either way. Each `RunLog` array has the day as its first axis, such as `log.winner[day, request]`, and `log.time` holds each request's second of the day.
 
@@ -98,7 +99,7 @@ Here 40% of the requests arrive between 18:00 and 24:00, at 1.5 times the market
 
 ## Custom markets
 
-To change the market over time, subclass `bl.Market` and write `on_day(day)`, `on_hour(time)`, `on_minute(time)` or `on_second(time)`. Each `time` is a `bl.Time` at the start of the period. A hook can assign `market_price`, `floor`, `ctr`, `cvr` or `features`, and `pattern * 1.5` scales a pattern.
+To change the market over time, subclass `bl.Market` and write `on_day(day)`, `on_hour(time)`, `on_minute(time)` or `on_second(time)`. Each `time` is a `bl.Time` at the start of the period. A hook can assign `market_price`, `floor`, `ctr`, `cvr`, `click_delay`, `conversion_delay` or `features`, and `pattern * 1.5` scales a pattern.
 
 ```python
 class Weekly(bl.Market):
@@ -130,9 +131,45 @@ log = bl.run(
 | A market whose hooks never change anything draws as a plain market. | One set of settings draws from the run's stream, as a market without hooks does. |
 | Hooks run before the first auction. | The market is drawn up front, so a hook cannot see bids or wins. |
 
+## Late clicks and conversions
+
+`Market(click_delay=0.0, conversion_delay=0.0)` sets how many seconds a click takes to reach the winner after the auction, and a conversion after its click. Each is a number, a pattern or a `Lift`, drawn per request, so conversions can arrive hours or days late. `bl.patterns.Exponential(scale)` is the usual model, with mean `scale`; `LogNormal` gives a longer tail, and `Triangular(left, mode, right)` a bounded one.
+
+```python
+class CountEvents(bl.Bidder):
+    def __init__(self):
+        self.clicks = self.conversions = 0
+
+    def bid(self, request):
+        return request.value * request.oracle.ctr
+
+    def on_click(self, event):
+        self.clicks += 1
+
+    def on_conversion(self, event):
+        self.conversions += 1
+
+
+market = bl.Market(
+    market_price=0.01,
+    ctr=0.1,
+    cvr=0.2,
+    conversion_delay=bl.patterns.Exponential(6 * 3600),
+)
+log = bl.run(
+    market,
+    [bl.Campaign(CountEvents(), value=1.0)],
+    "second",
+    requests_per_day=1000,
+    days=2,
+)
+```
+
+Each `bl.Event` holds `auction_time` and `time`, both `bl.Time`. Every request of a run has its own time, so `auction_time` finds the bidder's own record of that win. An event reaches the bidder before the first request at or after its time, so events arrive in time order across days. One due after the last request never arrives, though `log.clicked` and `log.converted` still count it; `log.click_delay` and `log.conversion_delay` record each request's delays.
+
 ## Write a bidder
 
-Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result. Keep the bidder's own settings as constructor arguments, and read the value from `request.value`. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
+Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Keep the bidder's own settings as constructor arguments, and read the value from `request.value`. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
 
 ```python
 class FlatBid(bl.Bidder):
@@ -156,6 +193,7 @@ Each script runs on its own, prints its results, and ends with the answer to its
 |---|---|
 | [getting_started/basic.py](https://github.com/NovelioPI/bidlab/blob/main/examples/getting_started/basic.py) | Does shading to 80% of the value earn more surplus than truthful bidding? |
 | [events/click_value.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/click_value.py) | In a second-price auction, does bidding value × pCTR keep more surplus than bidding value × the average pCTR? |
+| [events/late_conversions.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/late_conversions.py) | When conversions arrive about 12 hours late, does counting only clicks a day old keep more surplus than counting every click? |
 | [features/zone_shade.py](https://github.com/NovelioPI/bidlab/blob/main/examples/features/zone_shade.py) | In a first-price auction, does a shade per zone keep more surplus than one shade for every zone? |
 | [markets/evening_market.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/evening_market.py) | In a first-price auction, when the market price rises 1.5 times after 18:00, does a separate evening shade keep more surplus than one shade all day? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |

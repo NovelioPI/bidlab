@@ -1,4 +1,4 @@
-"""`Bidder`: the base class of every bidding method, and two built-in bidders."""
+"""`Bidder`: the base class of every bidding method, what it sees, and two built-in bidders."""
 
 import math
 from abc import ABC, abstractmethod
@@ -89,9 +89,10 @@ class Request:
 
 @dataclass(frozen=True)
 class Result:
-    """What a bidder learns after an auction.
+    """What a bidder learns right after an auction.
 
-    A loser never sees the winning price, and never clicks or converts.
+    A loser never sees the winning price. A click or a conversion reaches
+    the winner later, through `Bidder.on_click` and `Bidder.on_conversion`.
 
     Parameters
     ----------
@@ -101,15 +102,11 @@ class Result:
         Whether the bid won.
     price : float
         The price the bidder paid; 0 when it lost.
-    clicked : bool
-        Whether the won impression was clicked.
-    converted : bool
-        Whether the click converted.
 
     Examples
     --------
     >>> import bidlab as bl
-    >>> result = bl.Result(bid=0.5, won=True, price=0.3, clicked=True, converted=False)
+    >>> result = bl.Result(bid=0.5, won=True, price=0.3)
     >>> result.price
     0.3
     """
@@ -117,16 +114,42 @@ class Result:
     bid: float
     won: bool
     price: float
-    clicked: bool
-    converted: bool
+
+
+@dataclass(frozen=True)
+class Event:
+    """A click or a conversion of an impression the bidder won.
+
+    Parameters
+    ----------
+    auction_time : Time
+        When the auction ran; each request of a run has its own time, so it
+        finds the bidder's own record of that win.
+    time : Time
+        When the event reached the bidder: the auction time plus the
+        market's delay.
+
+    Examples
+    --------
+    >>> import bidlab as bl
+    >>> event = bl.Event(
+    ...     auction_time=bl.Time(day=0, now_s=82_800.0), time=bl.Time(day=1, now_s=3600.0)
+    ... )
+    >>> event.time.day - event.auction_time.day
+    1
+    """
+
+    auction_time: Time
+    time: Time
 
 
 class Bidder(ABC):
     """The base class of every bidding method.
 
     Subclass it and write `bid`. Write `update` to learn from each auction's
-    result. A bidder takes its own settings as constructor arguments; the
-    value and the budget belong to its `Campaign`.
+    result, and `on_click` and `on_conversion` to learn from its events. A
+    bidder takes its own settings as constructor arguments; the value and
+    the budget belong to its `Campaign`.
 
     Examples
     --------
@@ -170,6 +193,32 @@ class Bidder(ABC):
         ----------
         result : Result
             The bidder's own bid, whether it won, and the price it paid.
+        """
+
+    def on_click(self, event: Event) -> None:
+        """Learn that a won impression was clicked; by default, do nothing.
+
+        It runs when the market's ``click_delay`` has passed: before the
+        first request at or after that time, or right after `update` when
+        the delay is 0. A click due after the run's last request never
+        arrives.
+
+        Parameters
+        ----------
+        event : Event
+            When the auction ran and when the click arrived.
+        """
+
+    def on_conversion(self, event: Event) -> None:
+        """Learn that a click converted; by default, do nothing.
+
+        It runs when the market's ``conversion_delay`` has passed since the
+        click, never before `on_click` for that click, with the same rules.
+
+        Parameters
+        ----------
+        event : Event
+            When the auction ran and when the conversion arrived.
         """
 
 

@@ -1,4 +1,4 @@
-"""`Market`: the price, floor and event rates of each auction, and `Lift`."""
+"""`Market`: the price, floor, event rates and delays of each auction, and `Lift`."""
 
 import math
 from collections.abc import Mapping
@@ -15,8 +15,17 @@ from bidlab.patterns import Pattern, Source
 
 # The highest value of each setting. The order sets each setting's stream, so
 # a new setting goes last and moves no earlier draw.
-_LIMITS = {"market_price": math.inf, "floor": math.inf, "ctr": 1.0, "cvr": 1.0}
+_LIMITS = {
+    "market_price": math.inf,
+    "floor": math.inf,
+    "ctr": 1.0,
+    "cvr": 1.0,
+    "click_delay": math.inf,
+    "conversion_delay": math.inf,
+}
 _SETTINGS = (*_LIMITS, "features")
+# The feature stream came after cvr's before the delays existed; it keeps that place.
+_FEATURE_STREAM = 4
 # Each finer hook, with the length of its period in seconds.
 _FINER_HOOKS = {"on_hour": 3600, "on_minute": 60, "on_second": 1}
 
@@ -113,7 +122,7 @@ class Lift:
 
 @dataclass(frozen=True, eq=False)
 class MarketDraws:
-    """The time, market price, floor, event rates and features of every request.
+    """The time, market price, floor, event rates, delays and features of every request.
 
     Each array has shape ``(days, requests_per_day)``.
 
@@ -129,6 +138,10 @@ class MarketDraws:
         The chance a won impression is clicked.
     cvr : numpy.ndarray
         The chance a click converts.
+    click_delay : numpy.ndarray
+        Seconds from the auction until a click reaches the winner.
+    conversion_delay : numpy.ndarray
+        Seconds from the click until its conversion reaches the winner.
     features : FeatureCodes
         Each feature's value per request, as a code; empty without `Features`.
 
@@ -147,6 +160,8 @@ class MarketDraws:
     floor: npt.NDArray[np.float64]
     ctr: npt.NDArray[np.float64]
     cvr: npt.NDArray[np.float64]
+    click_delay: npt.NDArray[np.float64]
+    conversion_delay: npt.NDArray[np.float64]
     features: FeatureCodes
 
     def cost(self, value: float) -> npt.NDArray[np.float64]:
@@ -184,7 +199,7 @@ class MarketDraws:
 
 @dataclass(eq=False)
 class Market:
-    """The market price, the floor and the event rates of each auction.
+    """The market price, the floor, the event rates and their delays of each auction.
 
     Each setting is a number, the same for every request, or a pattern from
     `bidlab.patterns`, drawn once per request, or a `Lift` of either, which the
@@ -212,6 +227,14 @@ class Market:
         means no clicks.
     cvr : float, Pattern or Lift, optional
         The chance a click converts, in [0, 1].
+    click_delay : float, Pattern or Lift, optional
+        Seconds from the auction until a click reaches the winner's
+        `Bidder.on_click`. The default, 0, delivers it right after the
+        auction.
+    conversion_delay : float, Pattern or Lift, optional
+        Seconds from the click until its conversion reaches the winner's
+        `Bidder.on_conversion`. A pattern such as ``Exponential(6 * 3600)``
+        gives each request its own delay.
     features : Features, optional
         The features each request shows bidders; its ``hour_bucket`` sets
         how requests spread over the day. None, the default, means no
@@ -262,6 +285,8 @@ class Market:
     floor: Source | Lift = 0.0
     ctr: Source | Lift = 0.0
     cvr: Source | Lift = 0.0
+    click_delay: Source | Lift = 0.0
+    conversion_delay: Source | Lift = 0.0
     features: Features | None = None
 
     def __post_init__(self) -> None:
@@ -270,10 +295,10 @@ class Market:
     def on_day(self, day: int) -> None:
         """Change the settings for one day; by default, do nothing.
 
-        Assign ``market_price``, ``floor``, ``ctr``, ``cvr`` or
-        ``features``. The changes last for this day only. New features must
-        keep the constructor's feature names and values; their shares,
-        ``hour_bucket`` shares included, may change.
+        Assign ``market_price``, ``floor``, ``ctr``, ``cvr``, ``click_delay``,
+        ``conversion_delay`` or ``features``. The changes last for this day
+        only. New features must keep the constructor's feature names and
+        values; their shares, ``hour_bucket`` shares included, may change.
 
         Parameters
         ----------
@@ -320,7 +345,7 @@ class Market:
     def draw(
         self, rng: np.random.Generator, requests_per_day: int, days: int = 1
     ) -> MarketDraws:
-        """Draw the time, market price, floor and event rates of every request.
+        """Draw the time, market price, floor, event rates and delays of every request.
 
         The hooks run first, for every period of the run. Then each set of
         equal settings draws its requests at once: from ``rng`` when the run
@@ -339,8 +364,8 @@ class Market:
         Returns
         -------
         MarketDraws
-            One time, market price, floor, CTR, CVR and value of each feature
-            per request of each day.
+            One time, market price, floor, CTR, CVR, delay of each event and
+            value of each feature per request of each day.
 
         Raises
         ------
@@ -494,7 +519,8 @@ class Market:
         self, rng: np.random.Generator, times: npt.NDArray[np.float64]
     ) -> tuple[dict[str, npt.NDArray[np.float64]], dict[str, npt.NDArray[np.integer]]]:
         count = len(times)
-        *streams, feature_stream = rng.spawn(len(_LIMITS) + 1)
+        streams = rng.spawn(len(_LIMITS) + 1)
+        feature_stream = streams.pop(_FEATURE_STREAM)
         if self.features is None:
             names: Mapping[str, tuple[str, ...]] = {}
             codes = {}

@@ -12,7 +12,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
 - `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they read the value from `request.value`.
 - `Campaign(bidder, value, budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed.
-- Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, delayed feedback, `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
+- Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, `Feedback` with its report `interval` and `report_delay` (click and conversion delays are now market settings), `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
 - `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
 - numpy is the only dependency; the `pandas` extra is removed.
 - `run` takes the auction as `"first"` or `"second"`. `FirstPrice`, `SecondPrice` and `reserve` are removed; the market's `floor` is the lowest bid that can win.
@@ -20,7 +20,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 ### Events
 
 - `Market(ctr=..., cvr=...)` sets the chance a won impression is clicked, and the chance a click converts: a number in [0, 1] or a pattern, such as `Beta`.
-- `Request.oracle` holds what only the simulator knows, as `bl.Oracle(ctr, cvr, market_price)`: the step's true rates and market price. `Result.clicked` and `Result.converted` tell the winner its events; a loser gets False.
+- `Request.oracle` holds what only the simulator knows, as `bl.Oracle(ctr, cvr, market_price)`: the step's true rates and market price. The winner learns of its events through `Bidder.on_click` and `Bidder.on_conversion`; a loser gets none.
 - `RunLog` records `ctr`, `cvr`, `clicked` and `converted`. Events come from their own stream, drawn for every step before the auctions, so a seed gives the same click draws whichever bidder wins.
 
 ### Budgets
@@ -48,6 +48,13 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - The hooks run first; then each set of equal settings draws its requests at once, from its own stream in order of first use. A run with one set of settings, such as a market without hooks, draws from the run's market stream as before. `Lift` and `Features` compare by value, so equal settings built inside a hook draw together.
 - `Market` is no longer frozen, so hooks can assign its settings; they are checked after each hook.
 - `pattern * number` returns `bl.patterns.Scaled`, and `Lift * number` scales its base, so `self.market_price *= 1.5` works for a number, a pattern or a `Lift`.
+
+### Late clicks and conversions
+
+- `Market(click_delay=0.0, conversion_delay=0.0)` sets the seconds from the auction until a click reaches the winner, and from the click until its conversion does: a number, a pattern or a `Lift`, drawn per request and open to the hooks. The delays draw from new streams after the feature stream, so every earlier run draws the same.
+- `Result` holds `bid`, `won` and `price` only. `Bidder.on_click(event)` and `Bidder.on_conversion(event)` get a `bl.Event(auction_time, time)` once the delay passes: before the first request at or after `time`, or right after `update` when the delay is 0. Events arrive in time order across days; one due after the last request never arrives.
+- `bl.patterns.Exponential(scale)` draws as `rng.exponential(scale)`: a wait with mean `scale`, the usual model of a conversion delay. `bl.patterns.Triangular(left, mode, right)` draws as `rng.triangular`: a value in [left, right], most likely at `mode`.
+- `RunLog` and `MarketDraws` record `click_delay` and `conversion_delay`. `log.clicked` and `log.converted` count every event, delivered or not.
 
 ### Runs
 

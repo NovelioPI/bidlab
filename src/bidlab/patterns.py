@@ -10,6 +10,8 @@ does.
 | `LogNormal(mean, sigma)` | A positive price with a right tail; its median is exp(mean) |
 | `Uniform(low, high)` | A value evenly in [low, high) |
 | `Normal(loc, scale)` | A value around ``loc`` |
+| `Exponential(scale)` | A wait >= 0 with mean ``scale``, such as a conversion delay |
+| `Triangular(left, mode, right)` | A value in [left, right], most likely at ``mode`` |
 | `Scaled(pattern, factor)` | Another pattern's values times ``factor``; ``pattern * 1.5`` builds it |
 
 numpy checks each built-in pattern's parameters when it is built. A NaN or
@@ -237,6 +239,96 @@ class Normal(Pattern):
     @override
     def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
         return np.asarray(rng.normal(self.loc, self.scale, size=count), dtype=float)
+
+
+@dataclass(frozen=True)
+class Exponential(Pattern):
+    """Draw as ``rng.exponential(scale)``: a wait >= 0 with mean ``scale``.
+
+    It is the usual model of a conversion delay: most conversions come soon,
+    and a few come much later.
+
+    Parameters
+    ----------
+    scale : float, optional
+        The mean, >= 0.
+
+    Raises
+    ------
+    ValueError
+        From numpy, if ``scale`` < 0.
+
+    Examples
+    --------
+    Conversions six hours after the click on average:
+
+    >>> import numpy as np
+    >>> import bidlab as bl
+    >>> delay = bl.patterns.Exponential(6 * 3600)
+    >>> waits = delay.draw(np.random.default_rng(0), 100_000)
+    >>> round(float(waits.mean()) / 3600, 1)
+    6.0
+    """
+
+    scale: float = 1.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "scale", float(self.scale))
+        super().__post_init__()
+
+    @override
+    def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
+        return np.asarray(rng.exponential(self.scale, size=count), dtype=float)
+
+
+@dataclass(frozen=True)
+class Triangular(Pattern):
+    """Draw as ``rng.triangular(left, mode, right)``: a value most likely at ``mode``.
+
+    Its density rises in a straight line from ``left`` to ``mode`` and falls
+    in a straight line to ``right``, so it bounds a value that has a typical
+    size, such as a click delay of 5 to 60 seconds, most often 10.
+
+    Parameters
+    ----------
+    left : float
+        The lowest value.
+    mode : float
+        The most likely value, in [left, right].
+    right : float
+        The highest value, above ``left``.
+
+    Raises
+    ------
+    ValueError
+        From numpy, if ``mode`` is outside [left, right] or ``left`` equals
+        ``right``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bidlab as bl
+    >>> delay = bl.patterns.Triangular(5, 10, 60)
+    >>> waits = delay.draw(np.random.default_rng(0), 100_000)
+    >>> bool(waits.min() >= 5 and waits.max() <= 60), round(float(waits.mean()))
+    (True, 25)
+    """
+
+    left: float
+    mode: float
+    right: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "left", float(self.left))
+        object.__setattr__(self, "mode", float(self.mode))
+        object.__setattr__(self, "right", float(self.right))
+        super().__post_init__()
+
+    @override
+    def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
+        return np.asarray(
+            rng.triangular(self.left, self.mode, self.right, size=count), dtype=float
+        )
 
 
 @dataclass(frozen=True)

@@ -1,15 +1,18 @@
 """`run`: the auction loop, and `RunLog`, what it records."""
 
-from collections.abc import Sequence
+import heapq
+import itertools
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
-from bidlab.bidders import Oracle, Result
+from bidlab.bidders import Bidder, Event, Oracle, Result
 from bidlab.campaign import Campaign
-from bidlab.clock import Time
+from bidlab.clock import SECONDS_PER_DAY, Time
 from bidlab.features import FeatureCodes
 from bidlab.market import Market
 from bidlab.seeding import get_seed
@@ -45,11 +48,18 @@ class RunLog:
         The market's click rate.
     cvr : numpy.ndarray
         The market's conversion rate.
+    click_delay : numpy.ndarray
+        The market's seconds from the auction until a click reaches the
+        winner.
+    conversion_delay : numpy.ndarray
+        The market's seconds from the click until its conversion reaches the
+        winner.
     clicked : numpy.ndarray
         Whether the winner's impression was clicked; False without a
-        winner.
+        winner. A click due after the last request is still True here,
+        though it never reached the bidder.
     converted : numpy.ndarray
-        Whether that click converted.
+        Whether that click converted, with the same rule.
     features : FeatureCodes
         Each feature's value per request, as a code: ``features["zone"]``.
         ``features.decode("zone")`` gives the value names, and
@@ -78,6 +88,8 @@ class RunLog:
     floor: npt.NDArray[np.float64]
     ctr: npt.NDArray[np.float64]
     cvr: npt.NDArray[np.float64]
+    click_delay: npt.NDArray[np.float64]
+    conversion_delay: npt.NDArray[np.float64]
     clicked: npt.NDArray[np.bool_]
     converted: npt.NDArray[np.bool_]
     features: FeatureCodes
@@ -93,6 +105,8 @@ class RunLog:
             self.floor,
             self.ctr,
             self.cvr,
+            self.click_delay,
+            self.conversion_delay,
             self.clicked,
             self.converted,
             *self.features.values(),
@@ -121,6 +135,13 @@ def run(
     ``min_bid`` or the floor, or above its budget left, counts as 0, so no
     campaign spends more than its budget.
 
+    After each auction, every bidder's ``update`` gets its `Result`. The
+    winner's click and conversion reach its ``on_click`` and
+    ``on_conversion`` once the market's delays pass: before the first
+    request at or after that time, or right after ``update`` when the delay
+    is 0. Events arrive in order of their time, across days; one due after
+    the last request never arrives.
+
     A run changes the campaigns it gets: it sets and spends their budget left
     and calls their bidders' ``update``. Pass fresh campaigns, or deep copies,
     to repeat a run. It never draws from or reseeds the global ``random`` or
@@ -129,8 +150,8 @@ def run(
     Parameters
     ----------
     market : Market
-        Draws each request's time, market price, floor, event rates and
-        features.
+        Draws each request's time, market price, floor, event rates, event
+        delays and features.
     campaigns : sequence of Campaign
         The campaigns; their order sets their index in the log.
     auction : {"first", "second"}
@@ -193,12 +214,19 @@ def run(
     click_draw, conversion_draw = event_draw.reshape(2, days, requests_per_day)
     would_click = click_draw < draws.ctr
     would_convert = would_click & (conversion_draw < draws.cvr)
+    # Seconds since the run started; inf marks an event that never happens.
+    start = np.arange(days)[:, np.newaxis] * SECONDS_PER_DAY + draws.time
+    click_due = np.where(would_click, start + draws.click_delay, math.inf)
+    conversion_due = np.where(
+        would_convert, click_due + draws.conversion_delay, math.inf
+    )
 
     budget = np.zeros((days, len(campaigns)))
     bids = np.zeros((days, requests_per_day, len(campaigns)))
     winner = np.full((days, requests_per_day), NO_WINNER)
     price = np.zeros((days, requests_per_day))
 
+    events = _Events()
     for day in range(days):
         for index, campaign in enumerate(campaigns):
             campaign.start(draws, day)
@@ -211,6 +239,8 @@ def run(
             ctr, cvr = draws.ctr.item(day, request), draws.cvr.item(day, request)
             oracle = Oracle(ctr, cvr, market_price)
             time = Time(day, draws.time.item(day, request))
+            now = start.item(day, request)
+            events.deliver(now)
             features = draws.features.at(day, request)
             for index, campaign in enumerate(campaigns):
                 bids[day, request, index] = campaign.bid(
@@ -231,20 +261,22 @@ def run(
             winner[day, request], price[day, request] = won_by, paid
             if won_by != NO_WINNER:
                 campaigns[won_by].charge(paid)
+                events.post(
+                    campaigns[won_by].bidder,
+                    time,
+                    click_due.item(day, request),
+                    conversion_due.item(day, request),
+                )
 
-            clicked = would_click.item(day, request)
-            converted = would_convert.item(day, request)
             for index, campaign in enumerate(campaigns):
                 won = index == won_by
                 campaign.bidder.update(
-                    Result(
-                        bids.item(day, request, index),
-                        won,
-                        paid if won else 0.0,
-                        won and clicked,
-                        won and converted,
-                    )
+                    Result(bids.item(day, request, index), won, paid if won else 0.0)
                 )
+
+    # Events of the last auction with no delay; the loop delivers each other one
+    # before the next bids, which is right after the updates it follows.
+    events.deliver(start.item(-1, -1))
 
     has_winner = winner != NO_WINNER
     return RunLog(
@@ -258,7 +290,42 @@ def run(
         draws.floor,
         draws.ctr,
         draws.cvr,
+        draws.click_delay,
+        draws.conversion_delay,
         has_winner & would_click,
         has_winner & would_convert,
         draws.features,
     )
+
+
+class _Events:
+    def __init__(self) -> None:
+        # (due, order, hook, auction time): the order keeps equal due times as posted.
+        self._pending: list[tuple[float, int, Callable[[Event], None], Time]] = []
+        self._order = itertools.count()
+
+    def post(
+        self,
+        bidder: Bidder,
+        auction_time: Time,
+        click_due: float,
+        conversion_due: float,
+    ) -> None:
+        # Most wins have no click, so they return before any heap work.
+        if click_due == math.inf:
+            return
+
+        heapq.heappush(
+            self._pending, (click_due, next(self._order), bidder.on_click, auction_time)
+        )
+        if conversion_due != math.inf:
+            heapq.heappush(
+                self._pending,
+                (conversion_due, next(self._order), bidder.on_conversion, auction_time),
+            )
+
+    def deliver(self, now: float) -> None:
+        while self._pending and self._pending[0][0] <= now:
+            due, _, hook, auction_time = heapq.heappop(self._pending)
+            day, now_s = divmod(due, SECONDS_PER_DAY)
+            hook(Event(auction_time, Time(int(day), now_s)))
