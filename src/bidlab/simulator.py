@@ -38,6 +38,7 @@ _ARRAY_FIELDS = (
     "clicked",
     "converted",
 )
+_REQUIRED_KEYS = {"format", "seed", "goal", *_ARRAY_FIELDS}
 _FEATURES = "features/"
 _FEATURE_NAMES = "feature_names/"
 _LOGGED = "logged/"
@@ -226,10 +227,14 @@ class RunLog:
         ...     bl.RunLog.load(Path(folder) / "run.npz").time.tolist()
         [[0.0, 21600.0, 43200.0, 64800.0]]
         """
-        with np.load(path, allow_pickle=False) as archive:
-            arrays = {key: archive[key] for key in archive.files}
+        loaded = np.load(path, allow_pickle=False)
+        arrays = {}
+        # A .npy file loads as one array, with nothing to close.
+        if isinstance(loaded, np.lib.npyio.NpzFile):
+            with loaded as archive:
+                arrays = {key: archive[key] for key in archive.files}
 
-        if arrays.get("format") != _FILE_FORMAT:
+        if arrays.get("format") != _FILE_FORMAT or not _REQUIRED_KEYS <= arrays.keys():
             raise ValueError(f"{path} is not a RunLog file written by RunLog.save")
 
         # The format check above stands for the dtype checks: save wrote these.
