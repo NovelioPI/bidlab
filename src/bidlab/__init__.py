@@ -1,79 +1,56 @@
-"""bidlab: simulate ad auctions to test and compare bidding methods.
+"""bidlab: a bidder-side ad auction simulator.
 
-Examples
---------
->>> import bidlab as bl
->>> config = bl.SimConfig(
-...     campaigns=[
-...         bl.Campaign(
-...             "truthful",
-...             bl.Stack(bl.OracleValue(), bl.Linear()),
-...             budget=50,
-...             base_value=5,
-...         ),
-...         bl.Campaign(
-...             "pid",
-...             bl.Stack(bl.OracleValue(), bl.PidPacing()),
-...             budget=15,
-...             base_value=5,
-...         ),
-...     ],
-...     auction=bl.SecondPrice(reserve=0.01),
-...     episodes=2,
-...     steps=100,
-... )
->>> results = bl.run(config, seed=range(2))
->>> len(results)
-4
+Build a `Market`, a list of `Campaign` objects and an auction, then call `run`.
 """
 
-from bidlab import bidders, markets
-from bidlab.auctions import FirstPrice, SecondPrice
+from bidlab import patterns
+from bidlab.auctions import NO_WINNER, Auction
 from bidlab.bidders import (
+    AdaptivePacing,
     Bidder,
-    Linear,
-    OracleValue,
-    PidPacing,
+    Event,
+    Goal,
+    Oracle,
+    Request,
+    Result,
+    Shade,
     Stack,
-    UcbMultiplier,
+    Truthful,
+    cpm_value,
 )
-from bidlab.callbacks import Callback, ProgressBar
-from bidlab.config import Campaign, Feedback, SimConfig
-from bidlab.markets import Market
-from bidlab.metrics import campaign_metrics, platform_metrics, regret, segment_metrics
-from bidlab.profiling import Profile
-from bidlab.results import Results
+from bidlab.campaign import Campaign
+from bidlab.clock import Time
+from bidlab.features import FeatureCodes, Features
+from bidlab.market import Lift, Market, MarketDraws
+from bidlab.metrics import Metrics, metrics
+from bidlab.seeding import set_seed
 from bidlab.simulator import RunLog, run
-from bidlab.types import BidResult, Conversion, EpisodeReport, Event, MarketTruth
 
 __all__ = [
-    "BidResult",
+    "NO_WINNER",
+    "AdaptivePacing",
+    "Auction",
     "Bidder",
-    "Callback",
     "Campaign",
-    "Conversion",
-    "EpisodeReport",
     "Event",
-    "Feedback",
-    "FirstPrice",
-    "Linear",
+    "FeatureCodes",
+    "Features",
+    "Goal",
+    "Lift",
     "Market",
-    "MarketTruth",
-    "OracleValue",
-    "PidPacing",
-    "Profile",
-    "ProgressBar",
-    "Results",
+    "MarketDraws",
+    "Metrics",
+    "Oracle",
+    "Request",
+    "Result",
     "RunLog",
-    "SecondPrice",
-    "SimConfig",
+    "Shade",
     "Stack",
-    "UcbMultiplier",
-    "bidders",
-    "campaign_metrics",
-    "markets",
-    "platform_metrics",
-    "regret",
+    "Time",
+    "Truthful",
+    "cpm_value",
+    "metrics",
+    "patterns",
     "run",
-    "segment_metrics",
+    "set_seed",
 ]

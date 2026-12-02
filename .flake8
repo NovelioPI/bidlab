@@ -1,0 +1,4 @@
+[flake8]
+# Ruff covers every other rule; flake8 only runs the blank-line-after-block check.
+select = CLB
+exclude = .venv,dist,build,docs

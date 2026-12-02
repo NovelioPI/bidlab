@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
-      # pyright needs pandas to check Results.to_pandas.
-      - run: uv sync --locked --extra pandas
+      - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: uv run flake8
       - run: uv run pyright
 
   build:
