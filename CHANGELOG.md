@@ -10,8 +10,8 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 - bidlab is rewritten from a small core. `run(market, campaigns, auction, requests_per_day, days=1, seed=None)` runs one list of campaigns and returns a `RunLog` of budgets, bids, winners, prices, market draws and events.
 - `Market(market_price, floor=0.0, ctr=0.0, cvr=0.0)` draws the market price, floor and event rates. Segments, number features, per-campaign rates, `BySegment`, `custom` and `ReplayMarket` are removed; `bl.markets.Features` is now `bl.Features`, with category features only.
-- `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they read the value from `request.value`.
-- `Campaign(bidder, value, budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed.
+- `Bidder` has two hooks: `bid(request)` and `update(result)`. `Truthful()` and `Shade(factor)` are the built-in bidders; they bid from `request.oracle_value`.
+- `Campaign(bidder, value, goal="cpm", budget=None, budget_fraction=1.0)` holds the value and the budget. `name`, `base_value` and `event` are removed; `goal` replaces `event`.
 - Removed: `SimConfig`, `Event`, `Stack`, `OracleValue`, `Linear`, `PidPacing`, the bandit bidders, `Feedback` with its report `interval` and `report_delay` (click and conversion delays are now market settings), `competing=False`, `self.log`, callbacks, progress bars, profiling, metrics, `Results`, seed lists and `workers`.
 - `bl.patterns` keeps `Beta`, `LogNormal`, `Uniform` and `Normal`; the lowercase aliases and `MultivariateNormal` are removed.
 - numpy is the only dependency; the `pandas` extra is removed.
@@ -25,7 +25,7 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 
 ### Budgets
 
-- `run` draws the whole market first. A campaign with `budget=None` gets `budget_fraction` × `MarketDraws.cost(value)`: the cost of winning every impression worth its value, alone against the market. `budget=math.inf` means no budget.
+- `run` draws the whole market first. A campaign with `budget=None` gets `budget_fraction` × `MarketDraws.cost`: the cost of winning every impression worth its price, alone against the market. `budget=math.inf` means no budget.
 - The budget caps spend: a bid above the budget left counts as no bid. `Request` shows `value` and `budget_left`; `RunLog.budget` records each campaign's budget.
 - `Campaign(min_bid=0.0, max_bid=None)` limits each bid: a bid below `min_bid` counts as 0, and a bid above `max_bid` counts as `max_bid`.
 
@@ -55,6 +55,14 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `Result` holds `bid`, `won` and `price` only. `Bidder.on_click(event)` and `Bidder.on_conversion(event)` get a `bl.Event(auction_time, time)` once the delay passes: before the first request at or after `time`, or right after `update` when the delay is 0. Events arrive in time order across days; one due after the last request never arrives.
 - `bl.patterns.Exponential(scale)` draws as `rng.exponential(scale)`: a wait with mean `scale`, the usual model of a conversion delay. `bl.patterns.Triangular(left, mode, right)` draws as `rng.triangular`: a value in [left, right], most likely at `mode`.
 - `RunLog` and `MarketDraws` record `click_delay` and `conversion_delay`. `log.clicked` and `log.converted` count every event, delivered or not.
+
+### Goals and CPM prices
+
+- Bids, `market_price`, `floor`, `min_bid`, `max_bid`, `log.price` and `Result.price` are CPM, as in OpenRTB: a won impression costs its price / 1000. Budgets, `RunLog.budget`, `Request.budget_left` and `MarketDraws.cost` are currency, so a budget means 1000 times more impressions than before. A bid counts as no bid when bid / 1000 is above the budget left.
+- `Campaign.bid` takes the request's index, `request=`, in place of `requests_left`, which it now counts itself.
+- `Campaign(goal="cpm")` sets what `value` counts, as in a DSP campaign: `"cpm"` values 1,000 impressions, `"cpc"` a click and `"cpa"` a conversion, such as a target CPA.
+- `Request.goal` tells the bidder what `request.value` counts, and `Request.oracle_value` is the CPM value with the true rates: `value`, `value × ctr × 1000` or `value × ctr × cvr × 1000`. A campaign computes it for a whole day in one array operation, so a `Request` built by hand passes it. `bl.cpm_value(goal, value, ctr, cvr)` does the same with a bidder's own estimates.
+- `Truthful` bids `request.oracle_value`, and `Shade(factor)` bids `factor` times it. A `budget=None` budget sums each request's `oracle_value`, and `MarketDraws.cost` takes one value per request.
 
 ### Runs
 

@@ -37,10 +37,10 @@ A run is `days` days of `requests_per_day` requests each, and each request is on
 
 Before the first request, the market draws every request's time, market price, floor, click rate `ctr`, conversion rate `cvr`, [event delays](#late-clicks-and-conversions) and [features](#features). Each setting is a number or a pattern from `bl.patterns`, such as `LogNormal` or `Beta`. Requests spread evenly over the day, or by the [hour buckets](#hour-buckets).
 
-Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its value that day. Bidders keep what they learned from one day to the next.
+Bids and prices are CPM, as in OpenRTB: a won impression costs its price / 1000, and budgets are in currency. Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its price that day, with the true rates. Bidders keep what they learned from one day to the next.
 
-1. Each bidder's `bid` gets a `Request`: its `time` as a `bl.Time` (`time.day`, `time.hour`, `time.now_s`, the seconds since midnight), `requests_left` in the day, the floor, the request's `features`, its campaign's value and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them.
-2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor, or above its budget left, counts as 0.
+1. Each bidder's `bid` gets a `Request`: its `time` as a `bl.Time` (`time.day`, `time.hour`, `time.now_s`, the seconds since midnight), `requests_left` in the day, the floor, the request's `features`, its campaign's `value`, `goal` and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them. `request.oracle_value` is the CPM value with those true rates.
+2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor counts as 0, and so does a bid whose bid / 1000 is above the budget left.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
 4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
 5. Each bidder's `update` gets its own `Result`: its bid, whether it won, and the price it paid. A loser never sees the winning price.
@@ -50,15 +50,25 @@ Each day, every campaign's budget left resets. A campaign with `budget=None` get
 
 ## Campaigns
 
-`bl.Campaign(bidder, value, budget=None, budget_fraction=1.0, min_bid=0.0, max_bid=None)` holds what a bidder works for. The value and the budget belong to the campaign, not the bidder.
+`bl.Campaign(bidder, value, goal="cpm", budget=None, budget_fraction=1.0, min_bid=0.0, max_bid=None)` holds what a bidder works for. The value and the budget belong to the campaign, not the bidder.
+
+The goal says what `value` counts, as in a DSP campaign. The exchange still charges per impression, so a bidder turns the value into a CPM bid.
+
+| `goal` | `value` is worth | CPM value |
+|---|---|---|
+| `"cpm"`, the default | 1,000 impressions | `value` |
+| `"cpc"` | One click | `value × ctr × 1000` |
+| `"cpa"` | One conversion, such as a target CPA | `value × ctr × cvr × 1000` |
+
+A campaign worth 10 per conversion, on impressions that convert with chance 0.05 × 0.1, bids a CPM of 50, or 0.05 per impression. `request.oracle_value` gives the CPM value with the true rates, and `bl.Truthful` bids it. A bidder with its own rate estimates calls `bl.cpm_value(request.goal, request.value, ctr, cvr)`.
 
 | `budget` | Budget per day |
 |---|---|
-| None, the default | `budget_fraction` × the cost of winning every impression worth `value`, from that day's market draws |
-| A number >= 0 | That number |
+| None, the default | `budget_fraction` × the cost of winning every impression worth its price, from that day's market draws and true rates |
+| A number >= 0 | That number, in currency |
 | `math.inf` | No budget |
 
-The budget caps bids: a bid above the budget left counts as no bid.
+The budget caps bids: a bid whose impression would cost more than the budget left counts as no bid.
 
 ## Features
 
@@ -141,7 +151,7 @@ class CountEvents(bl.Bidder):
         self.clicks = self.conversions = 0
 
     def bid(self, request):
-        return request.value * request.oracle.ctr
+        return request.oracle_value
 
     def on_click(self, event):
         self.clicks += 1
@@ -151,14 +161,14 @@ class CountEvents(bl.Bidder):
 
 
 market = bl.Market(
-    market_price=0.01,
+    market_price=10.0,
     ctr=0.1,
     cvr=0.2,
     conversion_delay=bl.patterns.Exponential(6 * 3600),
 )
 log = bl.run(
     market,
-    [bl.Campaign(CountEvents(), value=1.0)],
+    [bl.Campaign(CountEvents(), value=1.0, goal="cpc")],
     "second",
     requests_per_day=1000,
     days=2,
@@ -169,7 +179,7 @@ Each `bl.Event` holds `auction_time` and `time`, both `bl.Time`. Every request o
 
 ## Write a bidder
 
-Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Keep the bidder's own settings as constructor arguments, and read the value from `request.value`. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
+Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Keep the bidder's own settings as constructor arguments. Read the CPM value from `request.oracle_value`, or from `bl.cpm_value` with your own rate estimates. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
 
 ```python
 class FlatBid(bl.Bidder):

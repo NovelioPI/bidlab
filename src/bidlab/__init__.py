@@ -5,7 +5,17 @@ Build a `Market`, a list of `Campaign` objects and an auction, then call `run`.
 
 from bidlab import patterns
 from bidlab.auctions import NO_WINNER, Auction
-from bidlab.bidders import Bidder, Event, Oracle, Request, Result, Shade, Truthful
+from bidlab.bidders import (
+    Bidder,
+    Event,
+    Goal,
+    Oracle,
+    Request,
+    Result,
+    Shade,
+    Truthful,
+    cpm_value,
+)
 from bidlab.campaign import Campaign
 from bidlab.clock import Time
 from bidlab.features import Features
@@ -20,6 +30,7 @@ __all__ = [
     "Campaign",
     "Event",
     "Features",
+    "Goal",
     "Lift",
     "Market",
     "MarketDraws",
@@ -30,6 +41,7 @@ __all__ = [
     "Shade",
     "Time",
     "Truthful",
+    "cpm_value",
     "patterns",
     "run",
     "set_seed",

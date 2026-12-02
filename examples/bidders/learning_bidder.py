@@ -32,14 +32,15 @@ def surplus(bidder: bl.Bidder) -> float:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
     log = bl.run(market, [campaign], "first", requests_per_day=5000, seed=0)
     wins = log.winner == 0
-    return float((VALUE - log.price[wins]).sum())
+    # Prices are CPM, so one impression's surplus is (value - price) / 1000.
+    return float((VALUE - log.price[wins]).sum()) / 1000
 
 
 learned = surplus(Probe(STEP_SIZE))
 fixed = surplus(bl.Shade(factor=0.8))
-print(f"learning surplus: {learned:.1f}")
-print(f"fixed surplus:    {fixed:.1f}")
+print(f"learning surplus: {learned:.4f}")
+print(f"fixed surplus:    {fixed:.4f}")
 print(
     f"Answer: {'yes' if learned > fixed else 'no'}, "
-    f"the learner keeps {learned:.1f} against {fixed:.1f} for a fixed 80% shade."
+    f"the learner keeps {learned:.4f} against {fixed:.4f} for a fixed 80% shade."
 )

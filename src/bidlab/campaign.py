@@ -1,14 +1,18 @@
-"""`Campaign`: a bidder with the value of an impression and a budget."""
+"""`Campaign`: a bidder with its goal, the value of a goal event, and a budget."""
 
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import get_args
 
-from bidlab.bidders import Bidder, Oracle, Request
+import numpy as np
+import numpy.typing as npt
+
+from bidlab.bidders import Bidder, Goal, Oracle, Request, cpm_value
 from bidlab.checks import is_nonnegative
 from bidlab.clock import Time
-from bidlab.market import MarketDraws
+from bidlab.market import IMPRESSIONS_PER_MILLE, MarketDraws
 
 # An auto budget is summed at once and spent one price at a time, so the two
 # differ in the last digits; a bid this close to the budget left still fits.
@@ -17,10 +21,17 @@ _BUDGET_ROUNDING = 1e-9
 
 @dataclass(eq=False)
 class Campaign:
-    """A bidder, the value of one impression to it, and its budget per day.
+    """A bidder, its goal, the value of one goal event, and its budget per day.
 
-    The budget caps bids: a bid above the budget left counts as no bid, so a
-    campaign never pays more than it has. `run` sets and spends
+    The goal says what ``value`` counts, as in a DSP campaign: ``"cpm"``
+    values 1,000 impressions, ``"cpc"`` a click and ``"cpa"`` a conversion.
+    Bids and prices are CPM, as in OpenRTB, and a won impression costs its
+    price / 1000. So the bidder turns the value into a CPM bid;
+    `Request.oracle_value` does it with the true rates.
+
+    The budget caps bids: a bid whose impression would cost more than the
+    budget left, bid / 1000, counts as no bid, so a campaign never pays more
+    than it has. `run` sets and spends
     the budget left of the campaigns it gets, so pass fresh ones to repeat a
     run.
 
@@ -29,15 +40,20 @@ class Campaign:
     bidder : Bidder
         The bidding method; `run` calls its ``bid`` and ``update``.
     value : float
-        The value of one impression, >= 0. Each `Request` carries it.
+        The value of one goal event, >= 0, such as a CPM of 5 or a target
+        CPA. Each `Request` carries it.
+    goal : {"cpm", "cpc", "cpa"}, optional
+        What ``value`` counts: 1,000 impressions, the default, a click or a
+        conversion.
     budget : float, optional
-        The most the campaign can spend in one day, >= 0, or ``math.inf`` for
-        no budget. None, the default, sizes it from the run's market draws:
-        ``budget_fraction`` × `MarketDraws.cost` of ``value``.
+        The most the campaign can spend in one day, in currency, >= 0, or
+        ``math.inf`` for no budget. None, the default, sizes it from the
+        run's market draws: ``budget_fraction`` × `MarketDraws.cost` of each
+        impression's CPM value with the true rates.
     budget_fraction : float, optional
         The share of that cost to use when ``budget`` is None, >= 0.
     min_bid : float, optional
-        The lowest bid that counts, >= 0; a lower bid counts as no bid, 0.
+        The lowest CPM bid that counts, >= 0; a lower bid counts as no bid, 0.
     max_bid : float, optional
         The highest bid, >= ``min_bid``; a higher bid counts as ``max_bid``.
         None, the default, means no highest bid.
@@ -50,7 +66,8 @@ class Campaign:
     Raises
     ------
     ValueError
-        If ``value`` or ``budget_fraction`` is not a finite number >= 0,
+        If ``goal`` is not ``"cpm"``, ``"cpc"`` or ``"cpa"``, ``value`` or
+        ``budget_fraction`` is not a finite number >= 0,
         ``budget`` is neither None, ``math.inf`` nor a finite number >= 0,
         ``budget_fraction`` is not 1 with a set ``budget``, ``min_bid`` is
         not a finite number >= 0, or ``max_bid`` is neither None nor a finite
@@ -65,18 +82,30 @@ class Campaign:
     >>> half = bl.Campaign(bl.Truthful(), value=1.0, budget_fraction=0.5)
     >>> half.start(draws)
     >>> half.budget_left
-    1.0
+    0.001
+
+    A campaign worth 2 per click:
+
+    >>> clicks = bl.Campaign(bl.Truthful(), value=2.0, goal="cpc")
     """
 
     bidder: Bidder
     value: float
+    goal: Goal = "cpm"
     budget: float | None = None
     budget_fraction: float = 1.0
     min_bid: float = 0.0
     max_bid: float | None = None
     budget_left: float = field(init=False, default=0.0)
+    # The day's CPM value of each request with the true rates, set by start.
+    _oracle_values: npt.NDArray[np.float64] = field(
+        init=False, repr=False, default_factory=lambda: np.empty(0)
+    )
 
     def __post_init__(self) -> None:
+        if self.goal not in get_args(Goal):
+            raise ValueError(f'goal must be "cpm", "cpc" or "cpa", got {self.goal!r}')
+
         for name in ("value", "budget_fraction", "min_bid"):
             setting = getattr(self, name)
             if not is_nonnegative(setting):
@@ -113,19 +142,24 @@ class Campaign:
         self.budget = float(self.budget)
 
     def start(self, draws: MarketDraws, day: int = 0) -> None:
-        """Set the budget left at the start of a day.
+        """Set the budget left and each request's CPM value at the start of a day.
 
         Parameters
         ----------
         draws : MarketDraws
-            The run's market draws, which size a None budget.
+            The run's market draws, which set each request's
+            `Request.oracle_value` and size a None budget.
         day : int, optional
-            The day that starts; a None budget is sized from its draws.
+            The day that starts.
         """
+        # One array operation per day, so no bid computes its value.
+        worth = cpm_value(self.goal, self.value, draws.ctr, draws.cvr)
+        values = np.broadcast_to(np.asarray(worth, dtype=float), draws.ctr.shape)
+        self._oracle_values = values[day]
         if self.budget is not None:
             self.budget_left = self.budget
         else:
-            cost = float(draws.cost(self.value)[day])
+            cost = float(draws.cost(values)[day])
             self.budget_left = self.budget_fraction * cost
 
     def bid(
@@ -133,7 +167,7 @@ class Campaign:
         floor: float,
         oracle: Oracle,
         *,
-        requests_left: int = 1,
+        request: int = 0,
         time: Time = Time(day=0, now_s=0.0),
         features: Mapping[str, str] = MappingProxyType({}),
     ) -> float:
@@ -145,8 +179,9 @@ class Campaign:
             The market's floor for this auction.
         oracle : Oracle
             The impression's true event rates and market price.
-        requests_left : int, optional
-            Requests left in the day, this one included.
+        request : int, optional
+            The request's index in the day that `start` began; it picks the
+            request's CPM value and sets ``requests_left``.
         time : Time, optional
             When the request arrives.
         features : Mapping[str, str], optional
@@ -156,7 +191,8 @@ class Campaign:
         -------
         float
             The bidder's bid, capped at ``max_bid``. It is 0, no bid, when it is
-            below ``min_bid`` or ``floor``, or above the budget left.
+            below ``min_bid`` or ``floor``, or when bid / 1000 is above the
+            budget left.
 
         Raises
         ------
@@ -177,23 +213,27 @@ class Campaign:
         >>> campaign.bid(floor=0.0, oracle=oracle)
         0.4
         """
-        request = Request(
-            floor,
-            self.value,
-            requests_left=requests_left,
-            time=time,
-            budget_left=self.budget_left,
-            oracle=oracle,
-            features=features,
+        bid = self.bidder.bid(
+            Request(
+                floor,
+                self.value,
+                self._oracle_values.item(request),
+                self.goal,
+                requests_left=len(self._oracle_values) - request,
+                time=time,
+                budget_left=self.budget_left,
+                oracle=oracle,
+                features=features,
+            )
         )
-        bid = self.bidder.bid(request)
         if not is_nonnegative(bid):
             raise ValueError(f"a bid must be a finite number >= 0, got {bid!r}")
 
         if self.max_bid is not None:
             bid = min(bid, self.max_bid)
 
-        if bid < max(self.min_bid, floor) or bid > self.budget_left * (
+        cost = bid / IMPRESSIONS_PER_MILLE
+        if bid < max(self.min_bid, floor) or cost > self.budget_left * (
             1 + _BUDGET_ROUNDING
         ):
             return 0.0
@@ -201,11 +241,11 @@ class Campaign:
         return bid
 
     def charge(self, price: float) -> None:
-        """Lower the budget left by ``price``, to 0 at the least.
+        """Spend one impression won at CPM ``price``: price / 1000, down to 0.
 
         Parameters
         ----------
         price : float
-            What the campaign paid.
+            The CPM price the campaign paid.
         """
-        self.budget_left = max(self.budget_left - price, 0.0)
+        self.budget_left = max(self.budget_left - price / IMPRESSIONS_PER_MILLE, 0.0)

@@ -48,7 +48,8 @@ def surplus(day: float, evening: float, seeds: range) -> float:
         log = bl.run(
             market, [campaign], "first", requests_per_day=REQUESTS_PER_DAY, seed=seed
         )
-        total += float(np.where(log.winner == 0, VALUE - log.price, 0.0).sum())
+        # Prices are CPM, so one impression's surplus is (value - price) / 1000.
+        total += float(np.where(log.winner == 0, VALUE - log.price, 0.0).sum()) / 1000
 
     return total / len(seeds)
 
@@ -58,9 +59,9 @@ evening_shade = max(FACTORS, key=lambda factor: surplus(one_shade, factor, TUNE_
 
 single = surplus(one_shade, one_shade, TEST_SEEDS)
 split = surplus(one_shade, evening_shade, TEST_SEEDS)
-print(f"one shade {one_shade:.0%}: surplus per run {single:.1f}")
-print(f"day {one_shade:.0%}, evening {evening_shade:.0%}: surplus per run {split:.1f}")
+print(f"one shade {one_shade:.0%}: surplus per run {single:.4f}")
+print(f"day {one_shade:.0%}, evening {evening_shade:.0%}: surplus per run {split:.4f}")
 print(
     f"Answer: {'yes' if split > single else 'no'}, an evening shade keeps "
-    f"{split:.1f} against {single:.1f} for one shade."
+    f"{split:.4f} against {single:.4f} for one shade."
 )

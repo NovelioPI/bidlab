@@ -44,7 +44,8 @@ def surplus_by_zone(factors: dict[str, float], seeds: range) -> dict[str, float]
             market, [campaign], "first", requests_per_day=REQUESTS_PER_DAY, seed=seed
         )
         zone = log.features.decode("zone")
-        kept = np.where(log.winner == 0, VALUE - log.price, 0.0)
+        # Prices are CPM, so one impression's surplus is (value - price) / 1000.
+        kept = np.where(log.winner == 0, VALUE - log.price, 0.0) / 1000
         for name in ZONES:
             total[name] += float(kept[zone == name].sum())
 
@@ -63,9 +64,9 @@ per_zone = {
 
 single = sum(surplus_by_zone(same_shade(one_shade), TEST_SEEDS).values())
 zoned = sum(surplus_by_zone(per_zone, TEST_SEEDS).values())
-print(f"one shade {one_shade:.0%}: surplus per run {single:.1f}")
-print(f"shade per zone {per_zone}: surplus per run {zoned:.1f}")
+print(f"one shade {one_shade:.0%}: surplus per run {single:.4f}")
+print(f"shade per zone {per_zone}: surplus per run {zoned:.4f}")
 print(
     f"Answer: {'yes' if zoned > single else 'no'}, a shade per zone keeps "
-    f"{zoned:.1f} against {single:.1f} for one shade."
+    f"{zoned:.4f} against {single:.4f} for one shade."
 )

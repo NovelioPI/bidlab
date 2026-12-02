@@ -17,14 +17,15 @@ def surplus(bidder: bl.Bidder) -> float:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
     log = bl.run(market, [campaign], "first", requests_per_day=1000, seed=0)
     wins = log.winner == 0
-    return float((VALUE - log.price[wins]).sum())
+    # Prices are CPM, so one impression's surplus is (value - price) / 1000.
+    return float((VALUE - log.price[wins]).sum()) / 1000
 
 
 truthful = surplus(bl.Truthful())
 shaded = surplus(bl.Shade(factor=0.8))
-print(f"truthful surplus: {truthful:.1f}")
-print(f"shaded surplus:   {shaded:.1f}")
+print(f"truthful surplus: {truthful:.4f}")
+print(f"shaded surplus:   {shaded:.4f}")
 print(
     f"Answer: {'yes' if shaded > truthful else 'no'}, "
-    f"shading keeps {shaded:.1f} against {truthful:.1f} for truthful bidding."
+    f"shading keeps {shaded:.4f} against {truthful:.4f} for truthful bidding."
 )

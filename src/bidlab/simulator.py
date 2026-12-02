@@ -30,18 +30,19 @@ class RunLog:
     seed : int
         The run's seed.
     budget : numpy.ndarray
-        Shape ``(days, campaigns)``: each campaign's budget for each day,
-        with a None budget sized from that day's draws.
+        Shape ``(days, campaigns)``: each campaign's budget for each day, in
+        currency, with a None budget sized from that day's draws.
     bids : numpy.ndarray
         Shape ``(days, requests_per_day, campaigns)``.
     winner : numpy.ndarray
         The winning campaign's index, or -1 when no campaign won.
     price : numpy.ndarray
-        The price the winner paid; 0 without a winner.
+        The CPM price the winner paid; 0 without a winner. The impression
+        cost price / 1000.
     time : numpy.ndarray
         The second of the day at which the request arrived.
     market_price : numpy.ndarray
-        The highest bid from outside the campaigns.
+        The highest bid from outside the campaigns, a CPM price.
     floor : numpy.ndarray
         The market's floor.
     ctr : numpy.ndarray
@@ -70,10 +71,10 @@ class RunLog:
     --------
     >>> import bidlab as bl
     >>> market = bl.Market(market_price=0.5, floor=0.1)
-    >>> campaign = bl.Campaign(bl.Truthful(), value=1.0, budget=1.2)
+    >>> campaign = bl.Campaign(bl.Truthful(), value=1.0, budget=0.0012)
     >>> log = bl.run(market, [campaign], "second", requests_per_day=4)
     >>> log.budget.tolist(), log.winner.tolist(), log.price.tolist()
-    ([[1.2]], [[0, -1, -1, -1]], [[0.5, 0.0, 0.0, 0.0]])
+    ([[0.0012]], [[0, -1, -1, -1]], [[0.5, 0.0, 0.0, 0.0]])
     >>> log.time.tolist()
     [[0.0, 21600.0, 43200.0, 64800.0]]
     """
@@ -131,9 +132,10 @@ def run(
     ``budget=None`` is sized from that day's draws. Bidders keep their state
     from one day to the next.
 
-    Each bid is capped at its campaign's ``max_bid``. A bid below its
-    ``min_bid`` or the floor, or above its budget left, counts as 0, so no
-    campaign spends more than its budget.
+    Bids and prices are CPM, as in OpenRTB: the winner spends price / 1000
+    of its budget. Each bid is capped at its campaign's ``max_bid``. A bid
+    below its ``min_bid`` or the floor, or whose bid / 1000 is above its
+    budget left, counts as 0, so no campaign spends more than its budget.
 
     After each auction, every bidder's ``update`` gets its `Result`. The
     winner's click and conversion reach its ``on_click`` and
@@ -246,7 +248,7 @@ def run(
                 bids[day, request, index] = campaign.bid(
                     floor,
                     oracle,
-                    requests_left=requests_per_day - request,
+                    request=request,
                     time=time,
                     features=features,
                 )

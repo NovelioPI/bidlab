@@ -5,9 +5,15 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import override
+from typing import Literal, overload, override
+
+import numpy as np
+import numpy.typing as npt
 
 from bidlab.clock import Time
+from bidlab.market import IMPRESSIONS_PER_MILLE
+
+Goal = Literal["cpm", "cpc", "cpa"]
 
 
 @dataclass(frozen=True)
@@ -25,8 +31,8 @@ class Oracle:
     cvr : float
         The chance a click converts.
     market_price : float
-        The highest bid from outside the campaigns; a bid must be above it to
-        win.
+        The highest bid from outside the campaigns, a CPM price; a bid must
+        be above it to win.
 
     Examples
     --------
@@ -41,6 +47,66 @@ class Oracle:
     market_price: float
 
 
+@overload
+def cpm_value(goal: Goal, value: float, ctr: float, cvr: float) -> float: ...
+
+
+@overload
+def cpm_value(
+    goal: Goal,
+    value: float,
+    ctr: npt.NDArray[np.float64],
+    cvr: npt.NDArray[np.float64],
+) -> float | npt.NDArray[np.float64]: ...
+
+
+def cpm_value(
+    goal: Goal,
+    value: float,
+    ctr: float | npt.NDArray[np.float64],
+    cvr: float | npt.NDArray[np.float64],
+) -> float | npt.NDArray[np.float64]:
+    """Return what 1,000 impressions are worth, from a value per goal event.
+
+    It is the truthful bid, since bids are CPM prices.
+
+    Parameters
+    ----------
+    goal : {"cpm", "cpc", "cpa"}
+        What ``value`` counts: 1,000 impressions, a click or a conversion.
+    value : float
+        The value of one goal event.
+    ctr : float or numpy.ndarray
+        The chance an impression is clicked: the true rate or an estimate.
+    cvr : float or numpy.ndarray
+        The chance a click converts.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        ``value`` for ``"cpm"``, ``value × ctr × 1000`` for ``"cpc"`` and
+        ``value × ctr × cvr × 1000`` for ``"cpa"``.
+
+    Examples
+    --------
+    A target CPA of 10, where 1 impression in 200 converts, is worth a CPM
+    of 50:
+
+    >>> import bidlab as bl
+    >>> round(bl.cpm_value("cpa", 10.0, ctr=0.05, cvr=0.1), 6)
+    50.0
+    >>> bl.cpm_value("cpm", 2.0, ctr=0.05, cvr=0.1)
+    2.0
+    """
+    if goal == "cpm":
+        return value
+
+    if goal == "cpc":
+        return value * ctr * IMPRESSIONS_PER_MILLE
+
+    return value * ctr * cvr * IMPRESSIONS_PER_MILLE
+
+
 @dataclass(frozen=True)
 class Request:
     """What a bidder sees before it bids.
@@ -48,9 +114,16 @@ class Request:
     Parameters
     ----------
     floor : float
-        The lowest bid that can win: the market's floor.
+        The lowest bid that can win: the market's floor, a CPM price.
     value : float
-        The campaign's value of one impression.
+        The campaign's value of one goal event: 1,000 impressions, a click
+        or a conversion.
+    oracle_value : float
+        The CPM value with the oracle's true rates: `cpm_value` of the goal,
+        the value, and ``oracle.ctr`` and ``oracle.cvr``. It is the truthful
+        bid; a campaign computes it for a whole day at once.
+    goal : {"cpm", "cpc", "cpa"}, optional
+        What ``value`` counts.
     requests_left : int, optional
         Requests left in the day, this one included. It resets when a new
         day starts.
@@ -59,7 +132,8 @@ class Request:
         ``time.now_s``, the seconds since midnight.
     budget_left : float, optional
         The campaign's budget not yet spent; ``math.inf`` without a budget.
-        A bid above it counts as no bid.
+        A bid whose impression would cost more, bid / 1000, counts as no
+        bid.
     oracle : Oracle, optional
         The impression's true event rates and market price. The default has
         no events and no market price.
@@ -72,14 +146,21 @@ class Request:
     >>> import bidlab as bl
     >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1, market_price=0.4)
     >>> request = bl.Request(
-    ...     floor=0.1, value=1.0, oracle=oracle, features={"device": "mobile"}
+    ...     floor=0.1,
+    ...     value=2.0,
+    ...     oracle_value=bl.cpm_value("cpc", 2.0, oracle.ctr, oracle.cvr),
+    ...     goal="cpc",
+    ...     oracle=oracle,
+    ...     features={"device": "mobile"},
     ... )
-    >>> request.oracle.ctr, request.budget_left, request.features["device"]
-    (0.05, inf, 'mobile')
+    >>> request.oracle_value, request.budget_left, request.features["device"]
+    (100.0, inf, 'mobile')
     """
 
     floor: float
     value: float
+    oracle_value: float
+    goal: Goal = "cpm"
     requests_left: int = 1
     time: Time = Time(day=0, now_s=0.0)
     budget_left: float = math.inf
@@ -101,7 +182,8 @@ class Result:
     won : bool
         Whether the bid won.
     price : float
-        The price the bidder paid; 0 when it lost.
+        The CPM price the bidder paid; 0 when it lost. The impression cost
+        price / 1000.
 
     Examples
     --------
@@ -161,7 +243,7 @@ class Bidder(ABC):
     ...     def __init__(self, wins):
     ...         self.wins_left = wins
     ...     def bid(self, request):
-    ...         return request.value if self.wins_left > 0 else 0.0
+    ...         return request.oracle_value if self.wins_left > 0 else 0.0
     ...     def update(self, result):
     ...         self.wins_left -= result.won
     >>> market = bl.Market(market_price=0.0, floor=0.1)
@@ -223,22 +305,28 @@ class Bidder(ABC):
 
 
 class Truthful(Bidder):
-    """Bid the value of an impression.
+    """Bid the CPM value with the true rates: `Request.oracle_value`.
 
     Examples
     --------
+    A CPA campaign worth 10 per conversion, on impressions that convert with
+    chance 0.05 × 0.1, bids a CPM of 50:
+
     >>> import bidlab as bl
-    >>> bl.Truthful().bid(bl.Request(floor=0.0, value=0.5))
-    0.5
+    >>> oracle = bl.Oracle(ctr=0.05, cvr=0.1, market_price=0.0)
+    >>> value = bl.cpm_value("cpa", 10.0, oracle.ctr, oracle.cvr)
+    >>> request = bl.Request(floor=0.0, value=10.0, oracle_value=value, goal="cpa")
+    >>> round(bl.Truthful().bid(request), 6)
+    50.0
     """
 
     @override
     def bid(self, request: Request) -> float:
-        return request.value
+        return request.oracle_value
 
 
 class Shade(Bidder):
-    """Bid a fixed share of the value of an impression.
+    """Bid a fixed share of the CPM value with the true rates.
 
     In a first-price auction, a winner pays its own bid, so bidding below the
     value is the only way to keep a surplus.
@@ -256,7 +344,7 @@ class Shade(Bidder):
     Examples
     --------
     >>> import bidlab as bl
-    >>> bl.Shade(factor=0.8).bid(bl.Request(floor=0.0, value=0.5))
+    >>> bl.Shade(factor=0.8).bid(bl.Request(floor=0.0, value=0.5, oracle_value=0.5))
     0.4
     """
 
@@ -269,4 +357,4 @@ class Shade(Bidder):
 
     @override
     def bid(self, request: Request) -> float:
-        return request.value * self.factor
+        return request.oracle_value * self.factor

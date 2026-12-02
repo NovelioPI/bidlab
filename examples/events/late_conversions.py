@@ -1,8 +1,8 @@
 """When conversions arrive about 12 hours late, does counting only clicks a day old keep more surplus than counting every click?
 
-Both bidders value a conversion at 10 and bid 10 × pCTR × their own CVR
-estimate: conversions seen / clicks counted, starting from 1 conversion in
-20 clicks. `ConversionRate(mature_after=0)` counts every click at once, so
+Both campaigns have ``goal="cpa"`` with a value of 10 per conversion, and
+bid 10 × pCTR × their own CVR estimate: conversions seen / clicks counted,
+starting from 1 conversion in 20 clicks. `ConversionRate(mature_after=0)` counts every click at once, so
 its recent clicks have had no time to convert. `ConversionRate(mature_after=DAY)`
 counts a click, and its conversion, only once the click is a day old. Each
 bidder runs alone against the same market, with the same seeds and no
@@ -20,7 +20,7 @@ DAY = 86_400.0
 SEEDS = range(3)
 
 market = bl.Market(
-    market_price=bl.patterns.LogNormal(math.log(0.04), 0.5),
+    market_price=bl.patterns.LogNormal(math.log(40.0), 0.5),
     ctr=bl.patterns.Beta(2, 38),
     cvr=TRUE_CVR,
     conversion_delay=bl.patterns.LogNormal(math.log(12 * 3600), 0.5),
@@ -52,7 +52,7 @@ class ConversionRate(bl.Bidder):
             self.clicks += 1
             self.conversions += self.converted.pop(auction)
 
-        return request.value * request.oracle.ctr * self.cvr
+        return bl.cpm_value(request.goal, request.value, request.oracle.ctr, self.cvr)
 
     def on_click(self, event: bl.Event) -> None:
         auction = seconds(event.auction_time)
@@ -71,11 +71,14 @@ def surplus(mature_after: float) -> tuple[float, float]:
     total, cvr = 0.0, 0.0
     for seed in SEEDS:
         bidder = ConversionRate(mature_after)
-        campaign = bl.Campaign(bidder, value=CONVERSION_VALUE, budget=math.inf)
+        campaign = bl.Campaign(
+            bidder, value=CONVERSION_VALUE, goal="cpa", budget=math.inf
+        )
         log = bl.run(
             market, [campaign], "second", requests_per_day=10_000, days=5, seed=seed
         )
-        total += CONVERSION_VALUE * log.converted.sum() - log.price.sum()
+        # Prices are CPM, so the impressions cost price / 1000 each.
+        total += CONVERSION_VALUE * log.converted.sum() - log.price.sum() / 1000
         cvr += bidder.cvr
 
     return total / len(SEEDS), cvr / len(SEEDS)

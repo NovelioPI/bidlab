@@ -13,6 +13,9 @@ from bidlab.clock import SECONDS_PER_DAY, Time, request_times
 from bidlab.features import FeatureCodes, Features
 from bidlab.patterns import Pattern, Source
 
+# Bids and prices are CPM, as in OpenRTB: one impression costs price / 1000.
+IMPRESSIONS_PER_MILLE = 1000
+
 # The highest value of each setting. The order sets each setting's stream, so
 # a new setting goes last and moves no earlier draw.
 _LIMITS = {
@@ -131,9 +134,9 @@ class MarketDraws:
     time : numpy.ndarray
         The second of the day at which the request arrives, in [0, 86400).
     market_price : numpy.ndarray
-        The highest bid from outside the bidders.
+        The highest bid from outside the bidders, a CPM price.
     floor : numpy.ndarray
-        The publisher's floor.
+        The publisher's floor, a CPM price.
     ctr : numpy.ndarray
         The chance a won impression is clicked.
     cvr : numpy.ndarray
@@ -164,8 +167,10 @@ class MarketDraws:
     conversion_delay: npt.NDArray[np.float64]
     features: FeatureCodes
 
-    def cost(self, value: float) -> npt.NDArray[np.float64]:
+    def cost(self, value: float | npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Return what winning every impression worth ``value`` costs, per day.
+
+        Each won impression costs its CPM price / 1000.
 
         Alone against the market, a bid of ``value`` wins where it is at or
         above the floor and above the market price, and a second-price
@@ -174,8 +179,9 @@ class MarketDraws:
 
         Parameters
         ----------
-        value : float
-            The value of one impression.
+        value : float or numpy.ndarray
+            The CPM value: one number, or one per request, of shape
+            ``(days, requests_per_day)``.
 
         Returns
         -------
@@ -190,11 +196,11 @@ class MarketDraws:
         >>> market = bl.Market(market_price=0.5, floor=0.1)
         >>> draws = market.draw(np.random.default_rng(0), requests_per_day=4, days=2)
         >>> draws.cost(1.0).tolist(), draws.cost(0.5).tolist()
-        ([2.0, 2.0], [0.0, 0.0])
+        ([0.002, 0.002], [0.0, 0.0])
         """
         worth = (value >= self.floor) & (value > self.market_price)
         price = np.maximum(self.market_price, self.floor)
-        return np.where(worth, price, 0.0).sum(axis=-1)
+        return np.where(worth, price, 0.0).sum(axis=-1) / IMPRESSIONS_PER_MILLE
 
 
 @dataclass(eq=False)
@@ -218,10 +224,11 @@ class Market:
     Parameters
     ----------
     market_price : float, Pattern or Lift
-        The highest bid from outside the bidders; a bid must be above it to
-        win. Use 0 for no outside bid.
+        The highest bid from outside the bidders, a CPM price, as every bid
+        and price is; a bid must be above it to win. Use 0 for no outside bid.
     floor : float, Pattern or Lift, optional
-        The publisher's floor; a bid must be at or above it to win.
+        The publisher's floor, a CPM price; a bid must be at or above it to
+        win.
     ctr : float, Pattern or Lift, optional
         The chance a won impression is clicked, in [0, 1]. The default, 0,
         means no clicks.
