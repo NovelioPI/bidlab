@@ -32,8 +32,8 @@ class ZoneShade(bl.Bidder):
     def __init__(self, factors):
         self.factors = factors
 
-    def bid(self, request):
-        return request.value * self.factors[request.features["zone"]]
+    def bid(self, value, request, oracle):
+        return value * self.factors[request.features["zone"]]
 
 
 def surplus_by_zone(factors: dict[str, float], seeds: range) -> dict[str, float]:

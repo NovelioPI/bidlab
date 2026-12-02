@@ -1,7 +1,7 @@
 """In a second-price auction, does bidding value × pCTR keep more surplus than bidding value × the average pCTR?
 
 Both campaigns have ``goal="cpc"`` and value a click at 1. `bl.Truthful`
-bids 1 × each impression's pCTR, read from ``request.oracle``.
+bids 1 × each impression's pCTR, read from the `Oracle`.
 `AverageClick` bids 1 × the market's average pCTR every time. Each bidder runs alone against the same market, with
 the same seeds and no budget, so both face the same prices, rates and click
 draws.
@@ -22,8 +22,8 @@ market = bl.Market(
 
 
 class AverageClick(bl.Bidder):
-    def bid(self, request):
-        return bl.cpm_value(request.goal, request.value, MEAN_CTR, 0.0)
+    def bid(self, value, request, oracle):
+        return bl.cpm_value(request.goal, value, MEAN_CTR, 0.0)
 
 
 def surplus(bidder: bl.Bidder) -> float:

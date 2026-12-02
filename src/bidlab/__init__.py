@@ -6,6 +6,7 @@ Build a `Market`, a list of `Campaign` objects and an auction, then call `run`.
 from bidlab import patterns
 from bidlab.auctions import NO_WINNER, Auction
 from bidlab.bidders import (
+    AdaptivePacing,
     Bidder,
     Event,
     Goal,
@@ -13,6 +14,7 @@ from bidlab.bidders import (
     Request,
     Result,
     Shade,
+    Stack,
     Truthful,
     cpm_value,
 )
@@ -26,6 +28,7 @@ from bidlab.simulator import RunLog, run
 
 __all__ = [
     "NO_WINNER",
+    "AdaptivePacing",
     "Auction",
     "Bidder",
     "Campaign",
@@ -42,6 +45,7 @@ __all__ = [
     "Result",
     "RunLog",
     "Shade",
+    "Stack",
     "Time",
     "Truthful",
     "cpm_value",

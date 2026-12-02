@@ -34,9 +34,9 @@ class TimeShade(bl.Bidder):
         self.day = day
         self.evening = evening
 
-    def bid(self, request):
+    def bid(self, value, request, oracle):
         factor = self.evening if request.time.hour >= EVENING else self.day
-        return request.value * factor
+        return value * factor
 
 
 def surplus(day: float, evening: float, seeds: range) -> float:

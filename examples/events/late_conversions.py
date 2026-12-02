@@ -45,14 +45,14 @@ class ConversionRate(bl.Bidder):
     def cvr(self) -> float:
         return self.conversions / self.clicks
 
-    def bid(self, request: bl.Request) -> float:
+    def bid(self, value: float, request: bl.Request, oracle: bl.Oracle) -> float:
         now = seconds(request.time)
         while self.young and self.young[0][0] <= now - self.mature_after:
             _, auction = self.young.popleft()
             self.clicks += 1
             self.conversions += self.converted.pop(auction)
 
-        return bl.cpm_value(request.goal, request.value, request.oracle.ctr, self.cvr)
+        return bl.cpm_value(request.goal, value, oracle.ctr, self.cvr)
 
     def on_click(self, event: bl.Event) -> None:
         auction = seconds(event.auction_time)

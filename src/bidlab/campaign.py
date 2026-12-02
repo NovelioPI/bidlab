@@ -27,7 +27,7 @@ class Campaign:
     values 1,000 impressions, ``"cpc"`` a click and ``"cpa"`` a conversion.
     Bids and prices are CPM, as in OpenRTB, and a won impression costs its
     price / 1000. So the bidder turns the value into a CPM bid;
-    `Request.oracle_value` does it with the true rates.
+    `Oracle.value` does it with the true rates.
 
     The budget caps bids: a bid whose impression would cost more than the
     budget left, bid / 1000, counts as no bid, so a campaign never pays more
@@ -147,8 +147,8 @@ class Campaign:
         Parameters
         ----------
         draws : MarketDraws
-            The run's market draws, which set each request's
-            `Request.oracle_value` and size a None budget.
+            The run's market draws, which set each request's `Oracle.value`
+            and size a None budget.
         day : int, optional
             The day that starts.
         """
@@ -165,8 +165,10 @@ class Campaign:
     def bid(
         self,
         floor: float,
-        oracle: Oracle,
         *,
+        ctr: float = 0.0,
+        cvr: float = 0.0,
+        market_price: float = 0.0,
         request: int = 0,
         time: Time = Time(day=0, now_s=0.0),
         features: Mapping[str, str] = MappingProxyType({}),
@@ -177,8 +179,10 @@ class Campaign:
         ----------
         floor : float
             The market's floor for this auction.
-        oracle : Oracle
-            The impression's true event rates and market price.
+        ctr, cvr : float, optional
+            The impression's true event rates, for the bidder's `Oracle`.
+        market_price : float, optional
+            The highest bid from outside the campaigns, for its `Oracle`.
         request : int, optional
             The request's index in the day that `start` began; it picks the
             request's CPM value and sets ``requests_left``.
@@ -210,8 +214,7 @@ class Campaign:
         ...     bl.Truthful(), value=0.5, budget=math.inf, max_bid=0.4
         ... )
         >>> campaign.start(draws)
-        >>> oracle = bl.Oracle(ctr=0.0, cvr=0.0, market_price=0.0)
-        >>> campaign.bid(floor=0.0, oracle=oracle)
+        >>> campaign.bid(floor=0.0)
         0.4
         """
         try:
@@ -222,17 +225,16 @@ class Campaign:
             ) from None
 
         bid = self.bidder.bid(
+            self.value,
             Request(
                 floor,
-                self.value,
-                oracle_value,
                 self.goal,
                 requests_left=len(self._oracle_values) - request,
                 time=time,
                 budget_left=self.budget_left,
-                oracle=oracle,
                 features=features,
-            )
+            ),
+            Oracle(ctr, cvr, market_price, oracle_value),
         )
         if not is_nonnegative(bid):
             raise ValueError(f"a bid must be a finite number >= 0, got {bid!r}")

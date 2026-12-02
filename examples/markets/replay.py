@@ -86,7 +86,10 @@ def surplus(log: dict[str, np.ndarray], days: range, factor: float) -> float:
     total = 0.0
     for seed in SEEDS:
         campaign = bl.Campaign(
-            bl.Shade(factor=factor), value=CLICK_VALUE, goal="cpc", budget=math.inf
+            bl.Stack(bl.Truthful(), bl.Shade(factor=factor)),
+            value=CLICK_VALUE,
+            goal="cpc",
+            budget=math.inf,
         )
         run_log = bl.run(
             Replay(log, days),

@@ -20,8 +20,8 @@ class Probe(bl.Bidder):
         self.step_size = step_size
         self.factor = 1.0
 
-    def bid(self, request: bl.Request) -> float:
-        return request.value * self.factor
+    def bid(self, value: float, request: bl.Request, oracle: bl.Oracle) -> float:
+        return value * self.factor
 
     def update(self, result: bl.Result) -> None:
         change = -self.step_size if result.won else self.step_size

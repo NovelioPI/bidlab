@@ -3,7 +3,7 @@
 import heapq
 import itertools
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
-from bidlab.bidders import Bidder, Event, Goal, Oracle, Result, log_writers
+from bidlab.bidders import Bidder, Event, Goal, Result, Stack, log_writers
 from bidlab.campaign import Campaign
 from bidlab.clock import SECONDS_PER_DAY, Time
 from bidlab.features import FeatureCodes
@@ -267,7 +267,6 @@ def run(
                 floor = draws.floor.item(day, request)
                 market_price = draws.market_price.item(day, request)
                 ctr, cvr = draws.ctr.item(day, request), draws.cvr.item(day, request)
-                oracle = Oracle(ctr, cvr, market_price)
                 time = Time(day, draws.time.item(day, request))
                 now = start.item(day, request)
                 events.deliver(now)
@@ -276,7 +275,13 @@ def run(
                 features = draws.features.at(day, request)
                 offers = [
                     campaign.bid(
-                        floor, oracle, request=request, time=time, features=features
+                        floor,
+                        ctr=ctr,
+                        cvr=cvr,
+                        market_price=market_price,
+                        request=request,
+                        time=time,
+                        features=features,
                     )
                     for campaign in campaigns
                 ]
@@ -385,14 +390,25 @@ class _Logged:
 def _writers(
     logged: _Logged, campaigns: Sequence[Campaign]
 ) -> dict[int, Callable[[str, float], None]]:
-    indexes: dict[int, list[int]] = {}
+    indexes: dict[int, set[int]] = {}
     for index, campaign in enumerate(campaigns):
-        indexes.setdefault(id(campaign.bidder), []).append(index)
+        for bidder in _layers(campaign.bidder):
+            indexes.setdefault(id(bidder), set()).add(index)
 
     return {
-        bidder: logged.writer(shared[0]) if len(shared) == 1 else _refuse_shared(shared)
+        bidder: logged.writer(min(shared))
+        if len(shared) == 1
+        else _refuse_shared(sorted(shared))
         for bidder, shared in indexes.items()
     }
+
+
+def _layers(bidder: Bidder) -> Iterator[Bidder]:
+    # Every layer of a Stack, nested ones too, logs to its campaign.
+    yield bidder
+    if isinstance(bidder, Stack):
+        for layer in bidder.layers:
+            yield from _layers(layer)
 
 
 def _refuse_shared(campaigns: list[int]) -> Callable[[str, float], None]:

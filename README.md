@@ -39,7 +39,7 @@ Before the first request, the market draws every request's time, market price, f
 
 Bids and prices are CPM, as in OpenRTB: a won impression costs its price / 1000, and budgets are in currency. Each day, every campaign's budget left resets. A campaign with `budget=None` gets `budget_fraction` × the cost of winning every impression worth its price that day, with the true rates. Bidders keep what they learned from one day to the next.
 
-1. Each bidder's `bid` gets a `Request`: its `time` as a `bl.Time` (`time.day`, `time.hour`, `time.now_s`, the seconds since midnight), `requests_left` in the day, the floor, the request's `features`, its campaign's `value`, `goal` and budget left, and `oracle`. The oracle holds the true `ctr`, `cvr` and market price; a real bidder only estimates them. `request.oracle_value` is the CPM value with those true rates.
+1. Each bidder's `bid(value, request, oracle)` gets its campaign's `value` and returns its CPM bid. The `Request` holds what a real bidder sees: its `time` as a `bl.Time` (`time.day`, `time.hour`, `time.now_s`, the seconds since midnight), `requests_left` in the day, the floor, the request's `features`, and its campaign's `goal` and budget left. The `Oracle` holds what only the simulator knows: the true `ctr`, `cvr` and market price, and `value`, the CPM value with those rates.
 2. A bid above the campaign's `max_bid` counts as `max_bid`. A bid below its `min_bid` or the floor counts as 0, and so does a bid whose bid / 1000 is above the budget left.
 3. The auction picks the winner and the price. A win needs a bid at or above the floor and above the market price. `"first"` charges the bid; `"second"` charges the highest of the next bid, the floor and the market price.
 4. The winner's impression is clicked with chance `ctr`, and a click converts with chance `cvr`.
@@ -60,7 +60,7 @@ The goal says what `value` counts, as in a DSP campaign. The exchange still char
 | `"cpc"` | One click | `value × ctr × 1000` |
 | `"cpa"` | One conversion, such as a target CPA | `value × ctr × cvr × 1000` |
 
-A campaign worth 10 per conversion, on impressions that convert with chance 0.05 × 0.1, bids a CPM of 50, or 0.05 per impression. `request.oracle_value` gives the CPM value with the true rates, and `bl.Truthful` bids it. A bidder with its own rate estimates calls `bl.cpm_value(request.goal, request.value, ctr, cvr)`.
+A campaign worth 10 per conversion, on impressions that convert with chance 0.05 × 0.1, bids a CPM of 50, or 0.05 per impression. `oracle.value` gives the CPM value with the true rates, and `bl.Truthful` bids it. A bidder with its own rate estimates calls `bl.cpm_value(request.goal, value, ctr, cvr)` on the value `bid` gets.
 
 | `budget` | Budget per day |
 |---|---|
@@ -183,8 +183,8 @@ class CountEvents(bl.Bidder):
     def __init__(self):
         self.clicks = self.conversions = 0
 
-    def bid(self, request):
-        return request.oracle_value
+    def bid(self, value, request, oracle):
+        return oracle.value
 
     def on_click(self, event):
         self.clicks += 1
@@ -229,16 +229,35 @@ print(metrics.surplus.sum(axis=0))
 
 `expected_surplus` leaves out the luck of the click and conversion draws. With rare conversions, it shows a gap between two bidders in fewer seeds than `surplus`. A click or conversion due after the last request still counts, as in `log.clicked`. `log.value` and `log.goal` record each campaign's value and goal.
 
+## Built-in bidders
+
+The built-ins are layers you stack, like `torch.nn` modules in `nn.Sequential`. `bl.Stack(*layers)` passes the value through them in order: each layer's `bid` gets the value the layer before it returned, and the last one's return is the bid. The request and the oracle are the same for every layer. They are reference baselines for your own bidders: each example checks one against a known answer.
+
+| Bidder | Returns | Use |
+|---|---|---|
+| `bl.Truthful()` | `oracle.value`, the true CPM value | A first layer; alone, second price with no budget |
+| `bl.Shade(factor)` | `factor` × the value it gets | A fixed shade in first price |
+| `bl.AdaptivePacing(step=0.05)` | The value it gets / (1 + μ), capped at the budget left; μ rises when spend runs ahead of the day's pace | A budget in second price: Balseiro and Gur's adaptive pacing |
+
+```python
+paced = bl.Stack(bl.Truthful(), bl.AdaptivePacing())
+shaded = bl.Stack(bl.Truthful(), bl.Shade(factor=0.8))
+```
+
+The first layer gets the campaign's value per goal event. For `goal="cpm"` that is already a CPM, so `bl.Shade(0.8)` alone works. For `"cpc"` or `"cpa"`, start with a layer that turns it into a CPM: `Truthful`, or your own model with `bl.cpm_value(request.goal, value, pctr, pcvr)`. Every layer gets every `update`, `on_click` and `on_conversion`, and can call `self.log`.
+
+`Stack(Truthful(), AdaptivePacing())` keeps 99.4% to 99.9% of the best fixed multiplier chosen in hindsight, in [bidders/pacing.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/pacing.py). `pacer.multiplier` holds its current μ.
+
 ## Write a bidder
 
-Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Call `self.log(name, value)` in any of them to record a number, as in PyTorch Lightning. Keep the bidder's own settings as constructor arguments. Read the CPM value from `request.oracle_value`, or from `bl.cpm_value` with your own rate estimates. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
+Subclass `bl.Bidder` and write `bid(self, value, request, oracle)`: return the bid, a CPM price. A bidder that does not need the oracle ignores it. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Call `self.log(name, value)` in any of them to record a number, as in PyTorch Lightning. Keep the bidder's own settings as constructor arguments. Read the true CPM value from `oracle.value`, or compute one with `bl.cpm_value` and your own rate estimates; reading the oracle is what a real bidder cannot do. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
 
 ```python
 class FlatBid(bl.Bidder):
     def __init__(self, amount):
         self.amount = amount
 
-    def bid(self, request):
+    def bid(self, value, request, oracle):
         return max(self.amount, request.floor)
 
 
@@ -257,10 +276,10 @@ class Pacer(bl.Bidder):
         self.step = step
         self.lam = 0.0
 
-    def bid(self, request):
+    def bid(self, value, request, oracle):
         # Spend per request that would last the day.
         self.pace = request.budget_left / request.requests_left
-        return request.oracle_value / (1.0 + self.lam)
+        return oracle.value / (1.0 + self.lam)
 
     def update(self, result):
         overspent = result.price / 1000 > self.pace
@@ -297,4 +316,5 @@ Each script runs on its own, prints its results, and ends with the answer to its
 | [markets/replay.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/replay.py) | On a week of logged traffic, does a shade tuned on the first four days beat a fixed 80% shade on the last three? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |
 | [bidders/benchmark.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/benchmark.py) | Run alone on the same 20 seeds, does shading to 75% keep more surplus than shading to 80% on every seed? |
+| [bidders/pacing.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/pacing.py) | With half the market cost as its budget, does adaptive pacing come within 2% of the best fixed multiplier in hindsight on every seed? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |

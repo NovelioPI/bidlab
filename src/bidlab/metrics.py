@@ -36,7 +36,7 @@ class Metrics:
         ``value - spend``.
     expected_surplus : numpy.ndarray
         The CPM value of each won impression with the true rates, as in
-        ``Request.oracle_value``, / 1000, minus ``spend``. It leaves out the
+        `Oracle.value`, / 1000, minus ``spend``. It leaves out the
         luck of the click and conversion draws, so it varies less than
         ``surplus`` between seeds.
 
