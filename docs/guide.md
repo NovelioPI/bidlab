@@ -212,6 +212,18 @@ print(metrics.surplus.sum(axis=0))
 
 `expected_surplus` leaves out the luck of the click and conversion draws. With rare conversions, it shows a gap between two bidders in fewer seeds than `surplus`. A click or conversion due after the last request still counts, as in `log.clicked`. `log.value` and `log.goal` record each campaign's value and goal.
 
+### Save and load a run
+
+`log.save(path)` writes the whole log to one compressed `.npz` file. `bl.RunLog.load(path)` reads it back with every field, the features and the logged values.
+
+```python
+log.save("run.npz")
+log = bl.RunLog.load("run.npz")
+print(bl.metrics(log).surplus.sum(axis=0))
+```
+
+The file holds plain arrays and no pickled objects, so loading one never runs code. `save` writes to `path` as given and adds no suffix.
+
 ## Built-in bidders
 
 The built-ins are layers you stack, like `torch.nn` modules in `nn.Sequential`. `bl.Stack(*layers)` passes the value through them in order: each layer's `bid` gets the value the layer before it returned, and the last one's return is the bid. The request and the oracle are the same for every layer. They are reference baselines for your own bidders: each example checks one against a known answer.

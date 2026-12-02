@@ -239,6 +239,29 @@ class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):
     def __repr__(self) -> str:
         return f"FeatureCodes({list(self._codes)})"
 
+    def names(self, name: str) -> tuple[str, ...]:
+        """Return a feature's value names in code order.
+
+        Parameters
+        ----------
+        name : str
+            The feature.
+
+        Returns
+        -------
+        tuple of str
+            Code ``i`` stands for the ``i``-th name.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from bidlab.features import FeatureCodes
+        >>> codes = FeatureCodes({"zone": np.array([[1, 0]])}, {"zone": ("news", "video")})
+        >>> codes.names("zone")
+        ('news', 'video')
+        """
+        return self._values[name]
+
     def decode(self, name: str) -> npt.NDArray[np.str_]:
         """Return a feature's value names at every request.
 

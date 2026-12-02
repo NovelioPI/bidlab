@@ -69,7 +69,7 @@ Bidders stack like `nn.Sequential`: `bl.Stack(bl.Truthful(), bl.AdaptivePacing()
 - **Campaigns**: CPM, CPC or CPA goals, daily budgets and bid limits; prices are CPM, as in OpenRTB.
 - **Events**: clicks and conversions that arrive after a delay.
 - **Bidders**: `Truthful`, `Shade` and `AdaptivePacing` as reference layers.
-- **Results**: surplus, spend and wins per day and campaign, and any number a bidder logs.
+- **Results**: surplus, spend and wins per day and campaign, and any number a bidder logs. Save a run to a file and load it later.
 - **Repeatable**: a seed fixes the market, the tie breaks and the events. Bidders run on one seed see the same traffic.
 
 ## Documentation

@@ -4,6 +4,13 @@ This file lists the changes in each bidlab release, newest first.
 
 bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor version may break the API; each break is listed under **Breaking**.
 
+## Unreleased
+
+### Runs
+
+- `RunLog.save(path)` writes a log to one compressed `.npz` file, and `RunLog.load(path)` reads it back. The file holds no pickled objects, so loading it runs no code.
+- `FeatureCodes.names(feature)` returns a feature's value names in code order.
+
 ## 0.7.0 (2026-12-02)
 
 ### Breaking
