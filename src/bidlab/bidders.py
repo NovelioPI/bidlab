@@ -1,8 +1,11 @@
 """`Bidder`: the base class of every bidding method, what it sees, and two built-in bidders."""
 
+import contextlib
 import math
+import numbers
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, overload, override
@@ -12,6 +15,12 @@ import numpy.typing as npt
 
 from bidlab.clock import Time
 from bidlab.market import IMPRESSIONS_PER_MILLE
+
+# Where each bidder's log calls go, by id(bidder); empty outside a run. Kept
+# off the bidder, so a frozen dataclass bidder still runs.
+_LOG_WRITERS: ContextVar[Mapping[int, Callable[[str, float], None]]] = ContextVar(
+    "_LOG_WRITERS", default=MappingProxyType({})
+)
 
 Goal = Literal["cpm", "cpc", "cpa"]
 
@@ -232,9 +241,10 @@ class Bidder(ABC):
     """The base class of every bidding method.
 
     Subclass it and write `bid`. Write `update` to learn from each auction's
-    result, and `on_click` and `on_conversion` to learn from its events. A
-    bidder takes its own settings as constructor arguments; the value and
-    the budget belong to its `Campaign`.
+    result, and `on_click` and `on_conversion` to learn from its events. Call
+    `log` in any of them to record a number of its own. A bidder takes its
+    own settings as constructor arguments; the value and the budget belong
+    to its `Campaign`.
 
     Examples
     --------
@@ -306,6 +316,58 @@ class Bidder(ABC):
             When the auction ran and when the conversion arrived.
         """
 
+    def log(self, name: str, value: float) -> None:
+        """Record a number at the request being handled, such as a multiplier.
+
+        `run` saves it in ``log.logged[name][day, request, campaign]``. A call
+        in `on_click` or `on_conversion` records at the last request whose
+        auction ran before the event arrived: with no delay, the auction it
+        follows. The last value logged at a request wins; a request nobody
+        logged at holds NaN. Outside a run it does nothing.
+
+        Parameters
+        ----------
+        name : str
+            The name to record under.
+        value : float
+            The number to record.
+
+        Raises
+        ------
+        TypeError
+            If ``name`` is not a str or ``value`` is not a real number.
+        ValueError
+            If the bidder is in more than one of the run's campaigns, since
+            the log could not tell which one logged.
+
+        Examples
+        --------
+        >>> import math
+        >>> import bidlab as bl
+        >>> class Counting(bl.Bidder):
+        ...     def __init__(self):
+        ...         self.wins = 0
+        ...     def bid(self, request):
+        ...         return request.oracle_value
+        ...     def update(self, result):
+        ...         self.wins += result.won
+        ...         self.log("wins", self.wins)
+        >>> market = bl.Market(market_price=0.5)
+        >>> campaign = bl.Campaign(Counting(), value=1.0, budget=math.inf)
+        >>> log = bl.run(market, [campaign], "second", requests_per_day=3)
+        >>> log.logged["wins"].tolist()
+        [[[1.0], [2.0], [3.0]]]
+        """
+        if not isinstance(name, str):
+            raise TypeError(f"log name must be a str, got {name!r}")
+
+        if not isinstance(value, numbers.Real):
+            raise TypeError(f"log value must be a real number, got {value!r}")
+
+        write = _LOG_WRITERS.get().get(id(self))
+        if write is not None:
+            write(name, float(value))
+
 
 class Truthful(Bidder):
     """Bid the CPM value with the true rates: `Request.oracle_value`.
@@ -361,3 +423,23 @@ class Shade(Bidder):
     @override
     def bid(self, request: Request) -> float:
         return request.oracle_value * self.factor
+
+
+@contextlib.contextmanager
+def log_writers(
+    writers: Mapping[int, Callable[[str, float], None]],
+) -> Generator[None]:
+    """Send each bidder's `Bidder.log` calls to its writer, inside the block.
+
+    `run` uses it; it is not part of the public API.
+
+    Parameters
+    ----------
+    writers : Mapping of int to callable
+        Each bidder's writer, keyed by ``id(bidder)``.
+    """
+    token = _LOG_WRITERS.set(writers)
+    try:
+        yield
+    finally:
+        _LOG_WRITERS.reset(token)

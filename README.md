@@ -198,7 +198,7 @@ print(metrics.surplus.sum(axis=0))
 
 ## Write a bidder
 
-Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Keep the bidder's own settings as constructor arguments. Read the CPM value from `request.oracle_value`, or from `bl.cpm_value` with your own rate estimates. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
+Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result, and `on_click` and `on_conversion` to learn from the events. Call `self.log(name, value)` in any of them to record a number, as in PyTorch Lightning. Keep the bidder's own settings as constructor arguments. Read the CPM value from `request.oracle_value`, or from `bl.cpm_value` with your own rate estimates. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
 
 ```python
 class FlatBid(bl.Bidder):
@@ -213,6 +213,42 @@ log = bl.run(
     market, [bl.Campaign(FlatBid(0.5), value=1.0)], "second", requests_per_day=100
 )
 ```
+
+### Log from a bidder
+
+`self.log(name, value)` saves a number at the request being handled, in `log.logged[name]`. Each name has shape `(days, requests_per_day, campaigns)`, like `log.bids`.
+
+```python
+class Pacer(bl.Bidder):
+    def __init__(self, step):
+        self.step = step
+        self.lam = 0.0
+
+    def bid(self, request):
+        # Spend per request that would last the day.
+        self.pace = request.budget_left / request.requests_left
+        return request.oracle_value / (1.0 + self.lam)
+
+    def update(self, result):
+        overspent = result.price / 1000 > self.pace
+        self.lam = max(0.0, self.lam + (self.step if overspent else -self.step))
+        self.log("lambda", self.lam)
+
+
+market = bl.Market(market_price=bl.patterns.LogNormal(math.log(0.5), 0.4))
+campaign = bl.Campaign(Pacer(step=0.01), value=1.0, budget_fraction=0.5)
+log = bl.run(market, [campaign], "second", requests_per_day=1000, seed=0)
+print(log.logged["lambda"][0, ::200, 0])
+```
+
+| Rule | Why |
+|---|---|
+| A request nobody logged at holds NaN, and the last value logged at a request wins. | NaN keeps "not logged" apart from 0. |
+| `on_click` and `on_conversion` log at the last request whose auction ran before the event arrived. | With no delay, that is the auction the event follows. |
+| Outside a run, `self.log` does nothing. | A bidder can be called by hand. |
+| A bidder in two campaigns of one run cannot log. | The log could not tell which campaign logged. |
+
+Each logged name takes as much memory as `log.bids`: a week at 10 requests per second is about 48 MB per name and campaign.
 
 ## Examples
 

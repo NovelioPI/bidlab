@@ -3,14 +3,15 @@
 import heapq
 import itertools
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
 import numpy.typing as npt
 
 from bidlab.auctions import NO_WINNER, Auction, pick_winner
-from bidlab.bidders import Bidder, Event, Goal, Oracle, Result
+from bidlab.bidders import Bidder, Event, Goal, Oracle, Result, log_writers
 from bidlab.campaign import Campaign
 from bidlab.clock import SECONDS_PER_DAY, Time
 from bidlab.features import FeatureCodes
@@ -70,6 +71,11 @@ class RunLog:
         ``features.decode("zone")`` gives the value names, and
         ``features.info()`` prints which code is which value. Empty without
         features.
+    logged : Mapping of str to numpy.ndarray
+        What bidders recorded with `Bidder.log`, by name, each of shape
+        ``(days, requests_per_day, campaigns)``: ``log.logged["lambda"]``.
+        NaN where a campaign's bidder logged nothing at that request. Each
+        name takes as much memory as ``bids``.
 
     Examples
     --------
@@ -100,6 +106,7 @@ class RunLog:
     clicked: npt.NDArray[np.bool_]
     converted: npt.NDArray[np.bool_]
     features: FeatureCodes
+    logged: Mapping[str, npt.NDArray[np.float64]]
 
     def __post_init__(self) -> None:
         for array in (
@@ -118,6 +125,7 @@ class RunLog:
             self.clicked,
             self.converted,
             *self.features.values(),
+            *self.logged.values(),
         ):
             array.flags.writeable = False
 
@@ -144,7 +152,8 @@ def run(
     below its ``min_bid`` or the floor, or whose bid / 1000 is above its
     budget left, counts as 0, so no campaign spends more than its budget.
 
-    After each auction, every bidder's ``update`` gets its `Result`. The
+    After each auction, every bidder's ``update`` gets its `Result`. A
+    bidder's `Bidder.log` calls go to ``RunLog.logged`` during the run. The
     winner's click and conversion reach its ``on_click`` and
     ``on_conversion`` once the market's delays pass: before the first
     request at or after that time, or right after ``update`` when the delay
@@ -189,7 +198,8 @@ def run(
     ValueError
         If ``auction`` is not ``"first"`` or ``"second"``, ``campaigns`` is
         empty, ``requests_per_day`` or ``days`` < 1, ``seed`` < 0, or a bidder
-        returns a negative or non-finite bid.
+        returns a negative or non-finite bid, or a bidder in two campaigns
+        calls ``log``.
 
     Examples
     --------
@@ -238,54 +248,58 @@ def run(
     price = np.zeros((days, requests_per_day))
 
     events = _Events()
-    for day in range(days):
-        for index, campaign in enumerate(campaigns):
-            campaign.start(draws, day)
-            budget[day, index] = campaign.budget_left
+    logged = _Logged((days, requests_per_day, len(campaigns)))
+    with log_writers(_writers(logged, campaigns)):
+        for day in range(days):
+            for index, campaign in enumerate(campaigns):
+                campaign.start(draws, day)
+                budget[day, index] = campaign.budget_left
 
-        for request in range(requests_per_day):
-            # item() returns a Python float, faster than float() on an element.
-            floor = draws.floor.item(day, request)
-            market_price = draws.market_price.item(day, request)
-            ctr, cvr = draws.ctr.item(day, request), draws.cvr.item(day, request)
-            oracle = Oracle(ctr, cvr, market_price)
-            time = Time(day, draws.time.item(day, request))
-            now = start.item(day, request)
-            events.deliver(now)
-            features = draws.features.at(day, request)
-            offers = [
-                campaign.bid(
-                    floor, oracle, request=request, time=time, features=features
+            for request in range(requests_per_day):
+                # item() returns a Python float, faster than float() on an element.
+                floor = draws.floor.item(day, request)
+                market_price = draws.market_price.item(day, request)
+                ctr, cvr = draws.ctr.item(day, request), draws.cvr.item(day, request)
+                oracle = Oracle(ctr, cvr, market_price)
+                time = Time(day, draws.time.item(day, request))
+                now = start.item(day, request)
+                events.deliver(now)
+                # Set after deliver, so an event logs at the auction it follows.
+                logged.day, logged.request = day, request
+                features = draws.features.at(day, request)
+                offers = [
+                    campaign.bid(
+                        floor, oracle, request=request, time=time, features=features
+                    )
+                    for campaign in campaigns
+                ]
+                bids[day, request] = offers
+                won_by, paid = pick_winner(
+                    auction,
+                    offers,
+                    tie_rng,
+                    floor=floor,
+                    market_price=market_price,
                 )
-                for campaign in campaigns
-            ]
-            bids[day, request] = offers
-            won_by, paid = pick_winner(
-                auction,
-                offers,
-                tie_rng,
-                floor=floor,
-                market_price=market_price,
-            )
-            winner[day, request], price[day, request] = won_by, paid
-            if won_by != NO_WINNER:
-                campaigns[won_by].charge(paid)
-                events.post(
-                    campaigns[won_by].bidder,
-                    time,
-                    click_due.item(day, request),
-                    conversion_due.item(day, request),
-                )
+                winner[day, request], price[day, request] = won_by, paid
+                if won_by != NO_WINNER:
+                    campaigns[won_by].charge(paid)
+                    events.post(
+                        campaigns[won_by].bidder,
+                        time,
+                        click_due.item(day, request),
+                        conversion_due.item(day, request),
+                    )
 
-            for index, (campaign, offer) in enumerate(
-                zip(campaigns, offers, strict=True)
-            ):
-                won = index == won_by
-                campaign.bidder.update(Result(offer, won, paid if won else 0.0))
+                for index, (campaign, offer) in enumerate(
+                    zip(campaigns, offers, strict=True)
+                ):
+                    won = index == won_by
+                    campaign.bidder.update(Result(offer, won, paid if won else 0.0))
 
-    # Events of the last auction with no delay; the loop delivers each other one
-    # before the next bids, which is right after the updates it follows.
-    events.deliver(start.item(-1, -1))
+        # Events of the last auction with no delay; the loop delivers each other one
+        # before the next bids, which is right after the updates it follows.
+        events.deliver(start.item(-1, -1))
 
     has_winner = winner != NO_WINNER
     return RunLog(
@@ -306,6 +320,7 @@ def run(
         has_winner & would_click,
         has_winner & would_convert,
         draws.features,
+        MappingProxyType(logged.arrays),
     )
 
 
@@ -340,3 +355,44 @@ class _Events:
             due, _, hook, auction_time = heapq.heappop(self._pending)
             day, now_s = divmod(due, SECONDS_PER_DAY)
             hook(Event(auction_time, Time(int(day), now_s)))
+
+
+class _Logged:
+    def __init__(self, shape: tuple[int, int, int]) -> None:
+        self.arrays: dict[str, npt.NDArray[np.float64]] = {}
+        self.day = 0
+        self.request = 0
+        self._shape = shape
+
+    def writer(self, campaign: int) -> Callable[[str, float], None]:
+        def write(name: str, value: float) -> None:
+            array = self.arrays.get(name)
+            if array is None:
+                array = self.arrays[name] = np.full(self._shape, math.nan)
+
+            array[self.day, self.request, campaign] = value
+
+        return write
+
+
+def _writers(
+    logged: _Logged, campaigns: Sequence[Campaign]
+) -> dict[int, Callable[[str, float], None]]:
+    indexes: dict[int, list[int]] = {}
+    for index, campaign in enumerate(campaigns):
+        indexes.setdefault(id(campaign.bidder), []).append(index)
+
+    return {
+        bidder: logged.writer(shared[0]) if len(shared) == 1 else _refuse_shared(shared)
+        for bidder, shared in indexes.items()
+    }
+
+
+def _refuse_shared(campaigns: list[int]) -> Callable[[str, float], None]:
+    def write(name: str, value: float) -> None:
+        raise ValueError(
+            f"cannot log {name!r}: one bidder is in campaigns {campaigns}, so the "
+            "log cannot tell which campaign logged; give each campaign its own bidder"
+        )
+
+    return write

@@ -1,8 +1,8 @@
 """Does a bidder that learns from its results beat a fixed 80% shade?
 
-The learner lowers its bid after a win and raises it after a loss. Each
-bidder runs alone, with no budget, in a first-price auction against the
-same market prices.
+The learner lowers its bid after a win and raises it after a loss, and
+records its factor with ``self.log``. Each bidder runs alone, with no
+budget, in a first-price auction against the same market prices.
 """
 
 import math
@@ -26,16 +26,20 @@ class Probe(bl.Bidder):
     def update(self, result: bl.Result) -> None:
         change = -self.step_size if result.won else self.step_size
         self.factor = min(1.0, max(0.0, self.factor + change))
+        self.log("factor", self.factor)
 
 
-def surplus(bidder: bl.Bidder) -> float:
+def run_alone(bidder: bl.Bidder) -> bl.RunLog:
     campaign = bl.Campaign(bidder, value=VALUE, budget=math.inf)
-    log = bl.run(market, [campaign], "first", requests_per_day=5000, seed=0)
-    return float(bl.metrics(log).surplus.sum())
+    return bl.run(market, [campaign], "first", requests_per_day=5000, seed=0)
 
 
-learned = surplus(Probe(STEP_SIZE))
-fixed = surplus(bl.Shade(factor=0.8))
+learner_log = run_alone(Probe(STEP_SIZE))
+learned = float(bl.metrics(learner_log).surplus.sum())
+fixed = float(bl.metrics(run_alone(bl.Shade(factor=0.8))).surplus.sum())
+# One day and one campaign: the factor after each request.
+factor = learner_log.logged["factor"][0, :, 0]
+print(f"learner's factor over the last 1,000 requests: {factor[-1000:].mean():.3f}")
 print(f"learning surplus: {learned:.4f}")
 print(f"fixed surplus:    {fixed:.4f}")
 print(
