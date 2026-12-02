@@ -96,6 +96,40 @@ log.features.info()
 
 Here 40% of the requests arrive between 18:00 and 24:00, at 1.5 times the market price. Every day has the same request times.
 
+## Custom markets
+
+To change the market over time, subclass `bl.Market` and write `on_day(day)`, `on_hour(time)`, `on_minute(time)` or `on_second(time)`. Each `time` is a `bl.Time` at the start of the period. A hook can assign `market_price`, `floor`, `ctr`, `cvr` or `features`, and `pattern * 1.5` scales a pattern.
+
+```python
+class Weekly(bl.Market):
+    def on_day(self, day):
+        if day >= 1:
+            self.cvr = bl.patterns.Beta(2, 18)
+
+    def on_hour(self, time):
+        if time.hour >= 18:
+            self.market_price *= 1.5
+
+
+market = Weekly(market_price=bl.patterns.LogNormal(-0.7, 0.3), cvr=0.05)
+log = bl.run(
+    market,
+    [bl.Campaign(bl.Truthful(), value=1.0)],
+    "second",
+    requests_per_day=2400,
+    days=3,
+)
+```
+
+| Rule | Why |
+|---|---|
+| A hook's changes last for its period only. | Before each call, the settings go back to those of the period around it: the constructor's for `on_day`, the day's for `on_hour`, and so on. So `*= 1.5` never compounds. |
+| Periods with equal settings draw together. | `on_second` runs 86,400 times a day, but a market with two states draws only twice. A week at 10 requests per second takes about 5 s to draw with `on_second`. |
+| New `features` keep the same names and values; only shares change. | `log.features` keeps one code per value for the whole run. Declare a later value with share 0 from the start. |
+| `hour_bucket` shares change only in `on_day`. | They set the whole day's traffic. |
+| A market whose hooks never change anything draws as a plain market. | One set of settings draws from the run's stream, as a market without hooks does. |
+| Hooks run before the first auction. | The market is drawn up front, so a hook cannot see bids or wins. |
+
 ## Write a bidder
 
 Subclass `bl.Bidder` and write `bid`. Write `update` to learn from each result. Keep the bidder's own settings as constructor arguments, and read the value from `request.value`. If your bidder draws from `random` or `np.random`, call `bl.set_seed(seed)` before each run so its draws repeat.
@@ -123,5 +157,6 @@ Each script runs on its own, prints its results, and ends with the answer to its
 | [getting_started/basic.py](https://github.com/NovelioPI/bidlab/blob/main/examples/getting_started/basic.py) | Does shading to 80% of the value earn more surplus than truthful bidding? |
 | [events/click_value.py](https://github.com/NovelioPI/bidlab/blob/main/examples/events/click_value.py) | In a second-price auction, does bidding value × pCTR keep more surplus than bidding value × the average pCTR? |
 | [features/zone_shade.py](https://github.com/NovelioPI/bidlab/blob/main/examples/features/zone_shade.py) | In a first-price auction, does a shade per zone keep more surplus than one shade for every zone? |
+| [markets/evening_market.py](https://github.com/NovelioPI/bidlab/blob/main/examples/markets/evening_market.py) | In a first-price auction, when the market price rises 1.5 times after 18:00, does a separate evening shade keep more surplus than one shade all day? |
 | [campaigns/budget.py](https://github.com/NovelioPI/bidlab/blob/main/examples/campaigns/budget.py) | With half the market cost as its budget, does shading to 50% win more impressions than truthful bidding? |
 | [bidders/learning_bidder.py](https://github.com/NovelioPI/bidlab/blob/main/examples/bidders/learning_bidder.py) | Does a bidder that learns from its results beat a fixed 80% shade? |

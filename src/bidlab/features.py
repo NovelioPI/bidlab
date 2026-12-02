@@ -92,6 +92,15 @@ class Features:
 
         self.values: Mapping[str, tuple[str, ...]] = MappingProxyType(values)
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Features):
+            return NotImplemented
+
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
     def times(self, requests_per_day: int) -> npt.NDArray[np.float64]:
         """Return the second of the day at which each request arrives.
 
@@ -118,48 +127,51 @@ class Features:
         return request_times(requests_per_day, self._hour_shares.tolist())
 
     def draw(
-        self, rng: np.random.Generator, requests_per_day: int, days: int = 1
+        self, rng: np.random.Generator, times: npt.NDArray[np.float64]
     ) -> dict[str, npt.NDArray[np.integer]]:
-        """Draw each request's value of each feature, for every day of a run.
+        """Draw each request's value of each feature.
 
         Parameters
         ----------
         rng : numpy.random.Generator
-            The run's feature stream.
-        requests_per_day : int
-            Number of requests in one day.
-        days : int, optional
-            Number of days in the run.
+            The feature stream.
+        times : numpy.ndarray
+            Each request's seconds since midnight, shape ``(count,)``; they
+            set the ``hour_bucket`` codes.
 
         Returns
         -------
         dict of str to numpy.ndarray
-            Each feature's values as codes of shape ``(days,
-            requests_per_day)``: the index of the value in ``values[name]``.
+            Each feature's values as codes of shape ``(count,)``: the index
+            of the value in ``values[name]``.
 
         Examples
         --------
         >>> import numpy as np
         >>> import bidlab as bl
         >>> features = bl.Features(device={"mobile": 1.0, "desktop": 0.0}, hour_bucket=2)
-        >>> codes = features.draw(np.random.default_rng(0), requests_per_day=4)
+        >>> codes = features.draw(np.random.default_rng(0), features.times(4))
         >>> codes["device"].tolist(), codes["hour_bucket"].tolist()
-        ([[0, 0, 0, 0]], [[0, 0, 1, 1]])
+        ([0, 0, 0, 0], [0, 0, 1, 1])
         """
         # Each drawn feature has its own stream, so adding one moves no other.
         streams = rng.spawn(len(self._shares))
         codes: dict[str, npt.NDArray[np.integer]] = {}
         for (name, shares), stream in zip(self._shares.items(), streams, strict=True):
-            drawn = stream.choice(len(shares), size=days * requests_per_day, p=shares)
-            codes[name] = _smallest(drawn, len(shares)).reshape(days, requests_per_day)
+            drawn = stream.choice(len(shares), size=len(times), p=shares)
+            codes[name] = _smallest(drawn, len(shares))
 
         if self._hour_shares is not None:
             count = len(self._hour_shares)
-            width = SECONDS_PER_DAY / count
-            bucket = np.minimum(self.times(requests_per_day) // width, count - 1)
-            codes[_HOUR_BUCKET] = np.tile(_smallest(bucket, count), (days, 1))
+            bucket = np.minimum(times // (SECONDS_PER_DAY / count), count - 1)
+            codes[_HOUR_BUCKET] = _smallest(bucket, count)
 
         return codes
+
+    def _key(self) -> tuple[object, ...]:
+        shares = {name: tuple(share.tolist()) for name, share in self._shares.items()}
+        hours = None if self._hour_shares is None else tuple(self._hour_shares.tolist())
+        return (tuple(self.values.items()), tuple(shares.items()), hours)
 
 
 class FeatureCodes(Mapping[str, npt.NDArray[np.integer]]):

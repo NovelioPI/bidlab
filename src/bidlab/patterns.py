@@ -10,6 +10,7 @@ does.
 | `LogNormal(mean, sigma)` | A positive price with a right tail; its median is exp(mean) |
 | `Uniform(low, high)` | A value evenly in [low, high) |
 | `Normal(loc, scale)` | A value around ``loc`` |
+| `Scaled(pattern, factor)` | Another pattern's values times ``factor``; ``pattern * 1.5`` builds it |
 
 numpy checks each built-in pattern's parameters when it is built. A NaN or
 infinite parameter passes that check; `bidlab.Market` rejects the NaN or
@@ -24,6 +25,8 @@ from typing import override
 
 import numpy as np
 import numpy.typing as npt
+
+from bidlab.checks import is_nonnegative
 
 type Source = float | Pattern
 
@@ -42,11 +45,23 @@ class Pattern(ABC):
     ...         return rng.choice([0.1, 0.5], size=count)
     >>> sorted(set(TwoPrices().draw(np.random.default_rng(0), 100).tolist()))
     [0.1, 0.5]
+
+    A pattern times a number draws its values times that number:
+
+    >>> high = bl.patterns.LogNormal(0.0, 0.0) * 1.5
+    >>> high.draw(np.random.default_rng(0), 2).tolist()
+    [1.5, 1.5]
     """
 
     def __post_init__(self) -> None:
         # numpy checks the parameters even on an empty draw, which moves no stream.
         self.draw(np.random.default_rng(0), 0)
+
+    def __mul__(self, factor: float) -> "Scaled":
+        return Scaled(self, factor)
+
+    def __rmul__(self, factor: float) -> "Scaled":
+        return Scaled(self, factor)
 
     @abstractmethod
     def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
@@ -222,3 +237,58 @@ class Normal(Pattern):
     @override
     def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
         return np.asarray(rng.normal(self.loc, self.scale, size=count), dtype=float)
+
+
+@dataclass(frozen=True)
+class Scaled(Pattern):
+    """Draw another pattern's values times ``factor``.
+
+    ``pattern * factor`` builds it, so a market hook can write
+    ``self.market_price *= 1.5`` whether the price is a number or a pattern.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        The pattern to draw from.
+    factor : float
+        The multiplier, a finite number >= 0.
+
+    Raises
+    ------
+    ValueError
+        If ``factor`` is not a finite number >= 0.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bidlab as bl
+    >>> price = bl.patterns.Uniform(1.0, 1.0) * 2 * 1.5
+    >>> price
+    Scaled(pattern=Uniform(low=1.0, high=1.0), factor=3.0)
+    >>> price.draw(np.random.default_rng(0), 2).tolist()
+    [3.0, 3.0]
+    """
+
+    pattern: Pattern
+    factor: float
+
+    def __post_init__(self) -> None:
+        if not is_nonnegative(self.factor):
+            raise ValueError(
+                f"factor must be a finite number >= 0, got {self.factor!r}"
+            )
+
+        object.__setattr__(self, "factor", float(self.factor))
+        super().__post_init__()
+
+    @override
+    def __mul__(self, factor: float) -> "Scaled":
+        return Scaled(self.pattern, self.factor * factor)
+
+    @override
+    def __rmul__(self, factor: float) -> "Scaled":
+        return Scaled(self.pattern, self.factor * factor)
+
+    @override
+    def draw(self, rng: np.random.Generator, count: int) -> npt.NDArray[np.float64]:
+        return self.factor * np.asarray(self.pattern.draw(rng, count), dtype=float)

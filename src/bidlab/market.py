@@ -9,13 +9,16 @@ import numpy as np
 import numpy.typing as npt
 
 from bidlab.checks import is_nonnegative
-from bidlab.clock import request_times
+from bidlab.clock import SECONDS_PER_DAY, Time, request_times
 from bidlab.features import FeatureCodes, Features
 from bidlab.patterns import Pattern, Source
 
 # The highest value of each setting. The order sets each setting's stream, so
 # a new setting goes last and moves no earlier draw.
 _LIMITS = {"market_price": math.inf, "floor": math.inf, "ctr": 1.0, "cvr": 1.0}
+_SETTINGS = (*_LIMITS, "features")
+# Each finer hook, with the length of its period in seconds.
+_FINER_HOOKS = {"on_hour": 3600, "on_minute": 60, "on_second": 1}
 
 
 class Lift:
@@ -72,6 +75,22 @@ class Lift:
                 for name, by_value in multipliers.items()
             }
         )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Lift):
+            return NotImplemented
+
+        return self.base == other.base and self.multipliers == other.multipliers
+
+    def __hash__(self) -> int:
+        multipliers = {name: tuple(by.items()) for name, by in self.multipliers.items()}
+        return hash((self.base, tuple(multipliers.items())))
+
+    def __mul__(self, factor: float) -> "Lift":
+        return Lift(self.base * factor, **self.multipliers)
+
+    def __rmul__(self, factor: float) -> "Lift":
+        return Lift(self.base * factor, **self.multipliers)
 
     def _check(self, name: str, features: Features | None) -> None:
         if features is None:
@@ -163,7 +182,7 @@ class MarketDraws:
         return np.where(worth, price, 0.0).sum(axis=-1)
 
 
-@dataclass(frozen=True)
+@dataclass(eq=False)
 class Market:
     """The market price, the floor and the event rates of each auction.
 
@@ -171,6 +190,15 @@ class Market:
     `bidlab.patterns`, drawn once per request, or a `Lift` of either, which the
     request's features scale. A value below 0 counts as 0, and a rate above
     1 counts as 1.
+
+    To change the settings over time, subclass it and write `on_day`,
+    `on_hour`, `on_minute` or `on_second`. A hook's changes last only for its
+    period: before each call, the settings go back to those of the period
+    around it, such as the hour's for `on_minute`. Periods with equal
+    settings are drawn together, so a hook that keeps its settings to a few
+    shared objects stays fast even every second. The hooks run while the
+    market is drawn, before the first auction, so they cannot see bids or
+    wins.
 
     Parameters
     ----------
@@ -212,6 +240,22 @@ class Market:
     >>> draws = clicks.draw(np.random.default_rng(0), requests_per_day=10_000)
     >>> round(float(draws.ctr.mean()), 2)
     0.05
+
+    A market whose price rises 1.5 times after 18:00, and doubles from the
+    second day:
+
+    >>> class Evening(bl.Market):
+    ...     def on_day(self, day):
+    ...         if day >= 1:
+    ...             self.market_price *= 2
+    ...     def on_hour(self, time):
+    ...         if time.hour >= 18:
+    ...             self.market_price *= 1.5
+    >>> draws = Evening(market_price=0.4).draw(
+    ...     np.random.default_rng(0), requests_per_day=4, days=2
+    ... )
+    >>> draws.market_price.round(2).tolist()
+    [[0.4, 0.4, 0.4, 0.6], [0.8, 0.8, 0.8, 1.2]]
     """
 
     market_price: Source | Lift
@@ -221,30 +265,67 @@ class Market:
     features: Features | None = None
 
     def __post_init__(self) -> None:
-        for name, limit in _LIMITS.items():
-            setting = getattr(self, name)
-            if isinstance(setting, Lift):
-                setting._check(name, self.features)
-                source = setting.base
-            else:
-                source = setting
+        self._check()
 
-            if isinstance(source, Pattern):
-                continue
+    def on_day(self, day: int) -> None:
+        """Change the settings for one day; by default, do nothing.
 
-            if not is_nonnegative(source) or source > limit:
-                raise ValueError(
-                    f"{name} must be a pattern or a finite number in [0, {limit:g}],"
-                    f" got {source!r}"
-                )
+        Assign ``market_price``, ``floor``, ``ctr``, ``cvr`` or
+        ``features``. The changes last for this day only. New features must
+        keep the constructor's feature names and values; their shares,
+        ``hour_bucket`` shares included, may change.
 
-            if not isinstance(setting, Lift):
-                object.__setattr__(self, name, float(source))
+        Parameters
+        ----------
+        day : int
+            The day that starts, from 0.
+        """
+
+    def on_hour(self, time: Time) -> None:
+        """Change the settings for one hour; by default, do nothing.
+
+        It runs after `on_day`, for every hour of every day, and its changes
+        last for this hour only. It may change feature shares but not the
+        ``hour_bucket`` shares, which set the whole day's traffic.
+
+        Parameters
+        ----------
+        time : Time
+            The start of the hour: ``time.day`` and ``time.hour``.
+        """
+
+    def on_minute(self, time: Time) -> None:
+        """Change the settings for one minute; by default, do nothing.
+
+        It runs after `on_hour`, for every minute, with the same rules.
+
+        Parameters
+        ----------
+        time : Time
+            The start of the minute.
+        """
+
+    def on_second(self, time: Time) -> None:
+        """Change the settings for one second; by default, do nothing.
+
+        It runs after `on_minute`, for every second of every day: 86,400
+        calls a day, with the same rules.
+
+        Parameters
+        ----------
+        time : Time
+            The start of the second.
+        """
 
     def draw(
         self, rng: np.random.Generator, requests_per_day: int, days: int = 1
     ) -> MarketDraws:
         """Draw the time, market price, floor and event rates of every request.
+
+        The hooks run first, for every period of the run. Then each set of
+        equal settings draws its requests at once: from ``rng`` when the run
+        has one set, as a market without hooks does, or else from its own
+        child stream, in order of first use.
 
         Parameters
         ----------
@@ -264,19 +345,162 @@ class Market:
         Raises
         ------
         ValueError
-            If a pattern returns the wrong shape or a non-finite value.
+            If a pattern returns the wrong shape or a non-finite value, or a
+            hook sets an invalid setting, changes the feature names or
+            values, or changes the ``hour_bucket`` shares after `on_day`.
         """
         shape = (days, requests_per_day)
         count = days * requests_per_day
+        names = self.features.values if self.features else {}
+        time, groups = self._run_hooks(requests_per_day, days)
+        values = {name: np.empty(count) for name in _LIMITS}
+        codes: dict[str, npt.NDArray[np.integer]] = {}
+        # One set of settings draws from rng itself, as a market without hooks does.
+        streams = [rng] if len(groups) == 1 else rng.spawn(len(groups))
+        constructed = dict(zip(_SETTINGS, self._settings(), strict=True))
+        try:
+            for (settings, slices), stream in zip(groups.items(), streams, strict=True):
+                positions = np.concatenate([np.arange(lo, hi) for lo, hi in slices])
+                self._restore(dict(zip(_SETTINGS, settings, strict=True)))
+                drawn, drawn_codes = self._draw_requests(stream, time[positions])
+                for name, value in drawn.items():
+                    values[name][positions] = value
+
+                for name, code in drawn_codes.items():
+                    codes.setdefault(name, np.empty(count, dtype=code.dtype))
+                    codes[name][positions] = code
+        finally:
+            self._restore(constructed)
+
+        return MarketDraws(
+            time=time.reshape(shape),
+            **{name: value.reshape(shape) for name, value in values.items()},
+            features=FeatureCodes(
+                {name: code.reshape(shape) for name, code in codes.items()}, names
+            ),
+        )
+
+    def _check(self) -> None:
+        for name, limit in _LIMITS.items():
+            setting = getattr(self, name)
+            if isinstance(setting, Lift):
+                setting._check(name, self.features)
+                source = setting.base
+            else:
+                source = setting
+
+            if isinstance(source, Pattern):
+                continue
+
+            if not is_nonnegative(source) or source > limit:
+                raise ValueError(
+                    f"{name} must be a pattern or a finite number in [0, {limit:g}],"
+                    f" got {source!r}"
+                )
+
+            if not isinstance(setting, Lift):
+                setattr(self, name, float(source))
+
+    def _times(self, requests_per_day: int) -> npt.NDArray[np.float64]:
+        if self.features is None:
+            return request_times(requests_per_day)
+
+        return self.features.times(requests_per_day)
+
+    def _settings(self) -> tuple[object, ...]:
+        return tuple(getattr(self, name) for name in _SETTINGS)
+
+    def _restore(self, settings: dict[str, object]) -> None:
+        for name, setting in settings.items():
+            setattr(self, name, setting)
+
+    def _run_hooks(
+        self, requests_per_day: int, days: int
+    ) -> tuple[
+        npt.NDArray[np.float64], dict[tuple[object, ...], list[tuple[int, int]]]
+    ]:
+        constructed = dict(zip(_SETTINGS, self._settings(), strict=True))
+        names = self.features.values if self.features else {}
+        finer = [
+            (hook, length)
+            for hook, length in _FINER_HOOKS.items()
+            if getattr(type(self), hook) is not getattr(Market, hook)
+        ]
+        time = np.empty(days * requests_per_day)
+        groups: dict[tuple[object, ...], list[tuple[int, int]]] = {}
+        try:
+            for day in range(days):
+                self._restore(constructed)
+                self.on_day(day)
+                self._check_hook("on_day", names)
+                day_times = self._times(requests_per_day)
+                offset = day * requests_per_day
+                time[offset : offset + requests_per_day] = day_times
+                for settings, lo, hi in self._periods(day, day_times, finer, names):
+                    groups.setdefault(settings, []).append((offset + lo, offset + hi))
+        finally:
+            self._restore(constructed)
+
+        return time, groups
+
+    def _periods(
+        self,
+        day: int,
+        day_times: npt.NDArray[np.float64],
+        finer: list[tuple[str, int]],
+        names: Mapping[str, tuple[str, ...]],
+    ) -> list[tuple[tuple[object, ...], int, int]]:
+        day_settings = dict(zip(_SETTINGS, self._settings(), strict=True))
+        length = finer[-1][1] if finer else SECONDS_PER_DAY
+        starts = range(0, SECONDS_PER_DAY, length)
+        edges = np.searchsorted(day_times, [*starts, SECONDS_PER_DAY]).tolist()
+        around = {hook: day_settings for hook, _ in finer}
+        periods = []
+        for index, start in enumerate(starts):
+            outer = day_settings
+            for hook, hook_length in finer:
+                if start % hook_length == 0:
+                    self._restore(outer)
+                    getattr(self, hook)(Time(day, float(start)))
+                    self._check_hook(hook, names)
+                    if self.features != day_settings["features"]:
+                        self._check_traffic(hook, day_times)
+
+                    around[hook] = dict(zip(_SETTINGS, self._settings(), strict=True))
+
+                outer = around[hook]
+
+            if edges[index] < edges[index + 1]:
+                periods.append((tuple(outer.values()), edges[index], edges[index + 1]))
+
+        return periods
+
+    def _check_hook(self, hook: str, names: Mapping[str, tuple[str, ...]]) -> None:
+        self._check()
+        now = self.features.values if self.features else {}
+        if now != names:
+            raise ValueError(
+                f"{hook} must keep the feature names and values {dict(names)}, "
+                f"got {dict(now)}; give a new value share 0 from the start"
+            )
+
+    def _check_traffic(self, hook: str, day_times: npt.NDArray[np.float64]) -> None:
+        if not np.array_equal(self._times(len(day_times)), day_times):
+            raise ValueError(
+                f"{hook} must not change the hour_bucket shares; change them in on_day"
+            )
+
+    def _draw_requests(
+        self, rng: np.random.Generator, times: npt.NDArray[np.float64]
+    ) -> tuple[dict[str, npt.NDArray[np.float64]], dict[str, npt.NDArray[np.integer]]]:
+        count = len(times)
         *streams, feature_stream = rng.spawn(len(_LIMITS) + 1)
         if self.features is None:
-            time = request_times(requests_per_day)
             names: Mapping[str, tuple[str, ...]] = {}
             codes = {}
         else:
-            time = self.features.times(requests_per_day)
             names = self.features.values
-            codes = self.features.draw(feature_stream, requests_per_day, days)
+            codes = self.features.draw(feature_stream, times)
 
         drawn: dict[str, npt.NDArray[np.float64]] = {}
         for (name, limit), stream in zip(_LIMITS.items(), streams, strict=True):
@@ -292,7 +516,6 @@ class Market:
             else:
                 values = np.full(count, source, dtype=float)
 
-            values = values.reshape(shape)
             if isinstance(setting, Lift):
                 for feature, by_value in setting.multipliers.items():
                     lookup = [by_value.get(value, 1.0) for value in names[feature]]
@@ -300,8 +523,4 @@ class Market:
 
             drawn[name] = np.clip(values, 0.0, limit)
 
-        return MarketDraws(
-            time=np.tile(time, (days, 1)),
-            **drawn,
-            features=FeatureCodes(codes, names),
-        )
+        return drawn, codes

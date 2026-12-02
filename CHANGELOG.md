@@ -42,6 +42,13 @@ bidlab follows [semantic versioning](https://semver.org/). Before 1.0, a minor v
 - `bl.Lift(base, **multipliers)` makes a market setting depend on the features: `ctr=bl.Lift(0.02, device={"mobile": 1.5})`. Each listed value multiplies the base, and the multipliers of different features stack.
 - `Request.features` shows every bidder the request's values, such as `{"device": "mobile"}`. `RunLog.features` records each step's value as a code: `log.features["zone"]` is an array of codes, `log.features.decode("zone")` gives the value names, `log.features.at(day, request)` gives one request's values, and `log.features.info()` prints which code is which value.
 
+### Custom markets
+
+- Subclass `Market` and write `on_day(day)`, `on_hour(time)`, `on_minute(time)` or `on_second(time)` to change `market_price`, `floor`, `ctr`, `cvr` or `features` over time. Each hook's changes last for its period only. Feature shares and, in `on_day`, `hour_bucket` shares may change; feature names and values may not.
+- The hooks run first; then each set of equal settings draws its requests at once, from its own stream in order of first use. A run with one set of settings, such as a market without hooks, draws from the run's market stream as before. `Lift` and `Features` compare by value, so equal settings built inside a hook draw together.
+- `Market` is no longer frozen, so hooks can assign its settings; they are checked after each hook.
+- `pattern * number` returns `bl.patterns.Scaled`, and `Lift * number` scales its base, so `self.market_price *= 1.5` works for a number, a pattern or a `Lift`.
+
 ### Runs
 
 - `bl.set_seed(seed)` seeds `random` and numpy's global generator, for bidder code that draws from them. `run` never draws from them.
